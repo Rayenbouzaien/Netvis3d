@@ -1,0 +1,261 @@
+# capture/tcp_reassembler.py
+# Buffers TCP segments per stream and attempts dissection only when
+# a complete application-layer PDU has arrived.
+#
+# FIX (was bug C1): TCPReassembler is now wired into PacketProcessor.
+# FIX (was bug M3): Frame IDs are assigned via a next_id() callable
+#   (supplied by FrameStore) rather than the collision-prone
+#   meta.id + stream.frame_count formula.
+
+from __future__ import annotations
+import time
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from typing import Optional, Callable
+
+from capture.dissectors import http_dissector
+from capture.models import NetworkFrame, AppProtocol
+from capture.pipeline import dissect_frame   # single source of dissection truth
+
+
+# ── Constants ─────────────────────────────────────────────────────────────────
+
+_MAX_STREAMS        = 4_096    # evict oldest when exceeded
+_STREAM_TTL_SECONDS = 120      # evict idle streams after 2 minutes
+_MAX_BUF_BYTES      = 1 << 20  # 1 MB per stream — discard runaway buffers
+
+
+# ── Stream state ──────────────────────────────────────────────────────────────
+
+@dataclass
+class _Stream:
+    key:         tuple
+    buf:         bytearray = field(default_factory=bytearray)
+    last_seen:   float     = field(default_factory=time.monotonic)
+    fin_seen:    bool      = False
+
+
+# ── Reassembler ───────────────────────────────────────────────────────────────
+
+class TCPReassembler:
+    """
+    Buffers per-stream TCP payloads and dissects complete PDUs.
+
+    Args:
+        next_id: Callable that returns a new, globally unique frame ID.
+                 Should be FrameStore.next_id in production.
+
+    Usage (called from PacketProcessor.process):
+        reassembler = TCPReassembler(next_id=store.next_id)
+        results = reassembler.feed(partial_frame, raw_payload, tcp_flags)
+        for complete_frame in results:
+            store.add(complete_frame)
+    """
+
+    def __init__(self, next_id: Callable[[], int]):
+        self._next_id  = next_id
+        self._streams: OrderedDict[tuple, _Stream] = OrderedDict()
+
+    # ── Public API ─────────────────────────────────────────────────────────
+
+    def feed(
+        self,
+        frame:     NetworkFrame,
+        payload:   bytes,
+        tcp_flags: int = 0,
+    ) -> list[NetworkFrame]:
+        """
+        Append payload to the stream buffer and extract complete PDUs.
+        Returns a (possibly empty) list of fully-dissected NetworkFrames.
+        """
+        key = (frame.src_ip, frame.src_port, frame.dst_ip, frame.dst_port)
+
+        # RST: discard stream immediately
+        if tcp_flags & 0x04:
+            self._delete(key)
+            return []
+
+        if not payload:
+            return []
+
+        stream = self._get_or_create(key)
+        stream.last_seen = time.monotonic()
+
+        # Overflow guard — clear rather than keep corrupt data
+        if len(stream.buf) + len(payload) > _MAX_BUF_BYTES:
+            stream.buf.clear()
+
+        stream.buf += payload
+
+        if tcp_flags & 0x01:   # FIN received
+            stream.fin_seen = True
+
+        results = self._drain(frame, stream)
+
+        if stream.fin_seen and not stream.buf:
+            self._delete(key)
+
+        self._evict_stale()
+        return results
+
+    def reset(self) -> None:
+        self._streams.clear()
+
+    # ── Internal ───────────────────────────────────────────────────────────
+
+    def _get_or_create(self, key: tuple) -> _Stream:
+        if key not in self._streams:
+            if len(self._streams) >= _MAX_STREAMS:
+                self._streams.popitem(last=False)   # evict LRU
+            self._streams[key] = _Stream(key=key)
+        else:
+            self._streams.move_to_end(key)          # mark as recently used
+        return self._streams[key]
+
+    def _delete(self, key: tuple) -> None:
+        self._streams.pop(key, None)
+
+    def _evict_stale(self) -> None:
+        now  = time.monotonic()
+        dead = [
+            k for k, s in self._streams.items()
+            if now - s.last_seen > _STREAM_TTL_SECONDS
+        ]
+        for k in dead:
+            del self._streams[k]
+
+    def _drain(self, meta: NetworkFrame, stream: _Stream) -> list[NetworkFrame]:
+        """
+        Extract complete PDUs from stream.buf.
+        Incomplete data stays buffered.
+        """
+        results: list[NetworkFrame] = []
+
+        while stream.buf:
+            data   = bytes(stream.buf)
+            frame  = self._try_dissect(meta, data)
+            if frame is None:
+                break   # incomplete PDU — wait for more data
+
+            consumed = self._bytes_consumed(data, frame)
+            if consumed <= 0:
+                break   # safety: avoid infinite loop
+
+            del stream.buf[:consumed]
+            results.append(frame)
+
+        return results
+
+    def _try_dissect(self, meta: NetworkFrame, data: bytes) -> Optional[NetworkFrame]:
+        """
+        Attempt to parse the head of `data` as one complete PDU.
+        Returns a NetworkFrame on success, None if the PDU is incomplete.
+
+        FIX (M3): frame ID is assigned via self._next_id() — globally unique,
+        no collision with other streams or concurrent calls.
+        """
+        # Completeness check before full parse
+        if http_dissector.is_http_request(data):
+            if not self._http_request_complete(data):
+                return None
+        elif http_dissector.is_http_response(data):
+            pass  # completeness checked after quick parse below
+
+        candidate = NetworkFrame(
+            id          = self._next_id(),   # ← unique ID from FrameStore
+            ts          = meta.ts,
+            src_ip      = meta.src_ip,
+            dst_ip      = meta.dst_ip,
+            src_port    = meta.src_port,
+            dst_port    = meta.dst_port,
+            protocol    = meta.protocol,
+            ttl         = meta.ttl,
+            payload_len = len(data),
+            tcp_flags   = meta.tcp_flags,
+        )
+
+        result = dissect_frame(candidate, data)  # uses shared pipeline
+        if result is None:
+            return None
+
+        # For responses, verify completeness after dissection
+        if result.http_response is not None:
+            if not self._http_response_complete(data, result.http_response):
+                return None
+
+        return result
+
+    # ── Completeness heuristics ────────────────────────────────────────────
+
+    @staticmethod
+    def _http_request_complete(data: bytes) -> bool:
+        sep = b"\r\n\r\n"
+        idx = data.find(sep)
+        if idx == -1:
+            sep = b"\n\n"
+            idx = data.find(sep)
+        if idx == -1:
+            return False
+
+        cl = _extract_content_length(data[:idx])
+        if cl is None:
+            return True
+        return len(data[idx + len(sep):]) >= cl
+
+    @staticmethod
+    def _http_response_complete(data: bytes, resp) -> bool:
+        sep = b"\r\n\r\n"
+        idx = data.find(sep)
+        if idx == -1:
+            sep = b"\n\n"
+            idx = data.find(sep)
+        if idx == -1:
+            return False
+
+        body_bytes = data[idx + len(sep):]
+
+        # Chunked transfer encoding
+        te = (resp.headers or {}).get("transfer-encoding", "")
+        if "chunked" in te.lower():
+            return body_bytes.endswith(b"0\r\n\r\n")
+
+        cl = resp.content_length
+        if cl is None:
+            cl = _extract_content_length(data[:idx])
+        if cl is None:
+            return True
+        return len(body_bytes) >= cl
+
+    @staticmethod
+    def _bytes_consumed(data: bytes, frame: NetworkFrame) -> int:
+        """Estimate how many bytes from `data` the parsed frame consumed."""
+        sep = b"\r\n\r\n"
+        idx = data.find(sep)
+        if idx == -1:
+            sep = b"\n\n"
+            idx = data.find(sep)
+
+        if idx == -1:
+            return len(data)   # raw JSON — consumed everything
+
+        header_end = idx + len(sep)
+        cl = _extract_content_length(data[:idx])
+        if cl is not None:
+            return header_end + cl
+        return header_end
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _extract_content_length(header_bytes: bytes) -> Optional[int]:
+    try:
+        text = header_bytes.decode("latin-1")
+    except Exception:
+        return None
+    for line in text.splitlines():
+        if line.lower().startswith("content-length:"):
+            try:
+                return int(line.split(":", 1)[1].strip())
+            except ValueError:
+                return None
+    return None

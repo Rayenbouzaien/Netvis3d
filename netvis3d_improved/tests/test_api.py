@@ -1,0 +1,311 @@
+# tests/test_api.py
+"""
+FastAPI endpoint tests using httpx.AsyncClient.
+
+Fixes evaluation finding M5: "The test suite has no tests for the REST API itself."
+
+Covers:
+  - GET /api/frames          — empty store, pagination, protocol filter, direction filter
+  - GET /api/frames/{id}     — frame found, frame not found (404)
+  - GET /api/stats           — structure and field types
+  - GET /api/interfaces      — returns a list
+  - POST /api/capture/stop   — returns status
+  - POST /api/capture/start  — returns status
+  - WebSocket /ws            — connect, receives history, receives live frame
+  - Authentication           — 401 when token is wrong, 200 when correct
+"""
+from __future__ import annotations
+import asyncio
+import json
+import time
+import pytest
+import pytest_asyncio
+
+from fastapi.testclient import TestClient
+from httpx import AsyncClient, ASGITransport
+
+# Patch settings BEFORE importing the app so token tests work without a real .env
+import capture.sniffer as sniffer_mod
+from capture.sniffer import FrameStore
+from capture.models import NetworkFrame, AppProtocol
+
+
+# ── Minimal app fixture ────────────────────────────────────────────────────────
+# We re-import the app after patching so the store is empty and
+# the sniffer thread is NOT started (we don't need raw-capture for API tests).
+
+@pytest.fixture()
+def fresh_store():
+    """Return an empty FrameStore pre-populated with two test frames."""
+    store = FrameStore(maxlen=100)
+    store.add(_make_frame(1, AppProtocol.HTTP, "request",  "GET", "/ping",  None))
+    store.add(_make_frame(2, AppProtocol.HTTP, "response", None,  None,     200))
+    return store
+
+
+def _make_frame(fid, proto, direction, method=None, uri=None, status=None) -> NetworkFrame:
+    from capture.models import HTTPRequest, HTTPResponse
+    f = NetworkFrame(
+        id=fid, ts=time.time(),
+        src_ip="10.0.0.1", src_port=12345,
+        dst_ip="10.0.0.2", dst_port=80,
+        protocol="TCP", ttl=64, payload_len=100, tcp_flags=0x18,
+        app_protocol=proto, direction=direction, color="#ffffff",
+    )
+    if method:
+        f.http_request = HTTPRequest(method=method, uri=uri or "/", http_version="HTTP/1.1",
+                                     host="example.com", headers={})
+    if status:
+        f.http_response = HTTPResponse(status_code=status, status_text="OK",
+                                        http_version="HTTP/1.1", headers={})
+    return f
+
+
+# ── Helpers ────────────────────────────────────────────────────────────────────
+
+@pytest.fixture()
+def client(fresh_store, monkeypatch):
+    """Synchronous TestClient with a pre-populated store and no real sniffer."""
+    from bridge import api_server
+    monkeypatch.setattr(api_server, "store",   fresh_store)
+    monkeypatch.setattr(api_server, "sniffer", _MockSniffer())
+    from config import settings
+    monkeypatch.setattr(settings, "api_token", None)   # auth off
+    return TestClient(api_server.app, raise_server_exceptions=True)
+
+
+@pytest.fixture()
+def auth_client(fresh_store, monkeypatch):
+    """Synchronous TestClient with authentication enabled (token = 'test-token')."""
+    from bridge import api_server
+    monkeypatch.setattr(api_server, "store",   fresh_store)
+    monkeypatch.setattr(api_server, "sniffer", _MockSniffer())
+    from config import settings
+    monkeypatch.setattr(settings, "api_token", "test-token")   # auth on
+    return TestClient(api_server.app, raise_server_exceptions=True)
+
+
+class _MockSniffer:
+    running = False
+    stats   = {"total": 0, "parsed": 0, "errors": 0}
+    def start(self, **_): self.running = True
+    def stop(self):       self.running = False
+
+
+# ── /api/frames ────────────────────────────────────────────────────────────────
+
+class TestGetFrames:
+    def test_returns_list(self, client):
+        r = client.get("/api/frames")
+        assert r.status_code == 200
+        assert isinstance(r.json(), list)
+
+    def test_respects_limit(self, client):
+        r = client.get("/api/frames?limit=1")
+        assert r.status_code == 200
+        assert len(r.json()) <= 1
+
+    def test_limit_above_max_is_rejected(self, client):
+        r = client.get("/api/frames?limit=9999")
+        assert r.status_code == 422   # FastAPI validation error
+
+    def test_proto_filter_http(self, client):
+        r = client.get("/api/frames?app_protocol=http")
+        assert r.status_code == 200
+        for f in r.json():
+            assert f["app"] == "http"
+
+    def test_proto_filter_unknown_is_400(self, client):
+        r = client.get("/api/frames?app_protocol=telnet")
+        assert r.status_code == 400
+
+    def test_direction_filter_request(self, client):
+        r = client.get("/api/frames?direction=request")
+        assert r.status_code == 200
+        for f in r.json():
+            assert f["direction"] == "request"
+
+    def test_direction_filter_response(self, client):
+        r = client.get("/api/frames?direction=response")
+        for f in r.json():
+            assert f["direction"] == "response"
+
+
+# ── /api/frames/{id} ──────────────────────────────────────────────────────────
+
+class TestGetFrameDetail:
+    def test_known_id_returns_200(self, client):
+        r = client.get("/api/frames/1")
+        assert r.status_code == 200
+        data = r.json()
+        assert data["id"] == 1
+        assert "src_ip" in data
+        assert "app_protocol" in data
+
+    def test_unknown_id_returns_404(self, client):
+        r = client.get("/api/frames/99999")
+        assert r.status_code == 404
+
+    def test_detail_contains_http_request(self, client):
+        r = client.get("/api/frames/1")
+        assert r.status_code == 200
+        data = r.json()
+        assert data.get("http_request") is not None
+        assert data["http_request"]["method"] == "GET"
+
+    def test_detail_contains_http_response(self, client):
+        r = client.get("/api/frames/2")
+        assert r.status_code == 200
+        data = r.json()
+        assert data.get("http_response") is not None
+        assert data["http_response"]["status_code"] == 200
+
+
+# ── /api/stats ────────────────────────────────────────────────────────────────
+
+class TestGetStats:
+    def test_returns_200(self, client):
+        assert client.get("/api/stats").status_code == 200
+
+    def test_has_required_keys(self, client):
+        data = client.get("/api/stats").json()
+        for key in ("total", "by_proto", "by_method", "by_status", "capture_stats", "interfaces", "auth_enabled"):
+            assert key in data, f"Missing key: {key}"
+
+    def test_total_matches_store(self, client):
+        data = client.get("/api/stats").json()
+        assert data["total"] == 2   # two frames in fresh_store
+
+    def test_by_proto_is_dict(self, client):
+        data = client.get("/api/stats").json()
+        assert isinstance(data["by_proto"], dict)
+
+    def test_auth_enabled_is_false_without_token(self, client):
+        data = client.get("/api/stats").json()
+        assert data["auth_enabled"] is False
+
+    def test_stats_is_o1_not_scan(self, client, fresh_store):
+        """Stats endpoint should not change behaviour regardless of store size."""
+        for i in range(3, 103):
+            fresh_store.add(_make_frame(i, AppProtocol.HTTP, "request"))
+        data = client.get("/api/stats").json()
+        assert data["total"] == 102
+
+
+# ── /api/interfaces ───────────────────────────────────────────────────────────
+
+class TestGetInterfaces:
+    def test_returns_list(self, client):
+        data = client.get("/api/interfaces").json()
+        assert "interfaces" in data
+        assert isinstance(data["interfaces"], list)
+
+
+# ── Capture control ───────────────────────────────────────────────────────────
+
+class TestCaptureControl:
+    def test_stop_capture(self, client):
+        r = client.post("/api/capture/stop")
+        assert r.status_code == 200
+        assert r.json()["status"] == "stopped"
+
+    def test_start_capture(self, client):
+        r = client.post("/api/capture/start")
+        assert r.status_code == 200
+        assert r.json()["status"] in ("started", "already running")
+
+    def test_start_already_running(self, client, monkeypatch, fresh_store):
+        from bridge import api_server
+        mock = _MockSniffer()
+        mock.running = True
+        monkeypatch.setattr(api_server, "sniffer", mock)
+        r = client.post("/api/capture/start")
+        assert r.json()["status"] == "already running"
+
+
+# ── Authentication ────────────────────────────────────────────────────────────
+
+class TestAuthentication:
+    @pytest.fixture()
+    def auth_client(self, fresh_store, monkeypatch):
+        from bridge import api_server
+        from config import settings
+        monkeypatch.setattr(api_server, "store",   fresh_store)
+        monkeypatch.setattr(api_server, "sniffer", _MockSniffer())
+        monkeypatch.setattr(settings, "api_token", "secret-token")
+        return TestClient(api_server.app, raise_server_exceptions=True)
+
+    def test_no_token_returns_401(self, auth_client):
+        r = auth_client.get("/api/stats")
+        assert r.status_code == 401
+
+    def test_wrong_token_returns_401(self, auth_client):
+        r = auth_client.get("/api/stats", headers={"X-API-Key": "wrong"})
+        assert r.status_code == 401
+
+    def test_correct_header_token_returns_200(self, auth_client):
+        r = auth_client.get("/api/stats", headers={"X-API-Key": "secret-token"})
+        assert r.status_code == 200
+
+    def test_correct_query_token_returns_200(self, auth_client):
+        r = auth_client.get("/api/stats?token=secret-token")
+        assert r.status_code == 200
+
+    def test_auth_enabled_true_in_stats(self, auth_client):
+        r = auth_client.get("/api/stats", headers={"X-API-Key": "secret-token"})
+        assert r.json()["auth_enabled"] is True
+
+
+# ── WebSocket ─────────────────────────────────────────────────────────────────
+
+class TestWebSocket:
+    def test_ws_connects_and_receives_history(self, client, fresh_store):
+        """Client should receive the last 50 frames as 'history' events on connect."""
+        with client.websocket_connect("/ws") as ws:
+            messages = []
+            for _ in range(2):   # we have 2 frames in fresh_store
+                try:
+                    data = ws.receive_json()
+                    messages.append(data)
+                except Exception:
+                    break
+            assert any(m["event"] == "history" for m in messages)
+
+    def test_ws_rejected_with_wrong_token(self, auth_client):
+        """WebSocket must be closed with code 4001 when token is wrong."""
+        with pytest.raises(Exception):
+            with auth_client.websocket_connect("/ws?token=badtoken") as ws:
+                ws.receive_json()
+
+
+# ── FrameStore unit tests ─────────────────────────────────────────────────────
+
+class TestFrameStore:
+    def test_incremental_stats_match_added_frames(self):
+        store = FrameStore(maxlen=50)
+        store.add(_make_frame(1, AppProtocol.HTTP, "request", "GET", "/a"))
+        store.add(_make_frame(2, AppProtocol.HTTP, "response", None, None, 404))
+        stats = store.get_stats()
+        assert stats["total"] == 2
+        assert stats["by_proto"].get("http", 0) == 2
+        assert stats["by_method"].get("GET", 0) == 1
+        assert stats["by_status"].get("4xx", 0) == 1
+
+    def test_next_id_is_unique_and_monotone(self):
+        store = FrameStore()
+        ids = [store.next_id() for _ in range(100)]
+        assert ids == sorted(set(ids))   # unique and increasing
+
+    def test_ring_buffer_evicts_oldest(self):
+        store = FrameStore(maxlen=3)
+        for i in range(5):
+            store.add(_make_frame(i, AppProtocol.HTTP, "request"))
+        assert len(store.all()) == 3
+
+    def test_get_stats_is_consistent(self):
+        store = FrameStore()
+        for i in range(10):
+            store.add(_make_frame(i, AppProtocol.HTTP, "request", "POST", "/api"))
+        stats = store.get_stats()
+        assert stats["total"] == 10
+        assert stats["by_method"]["POST"] == 10

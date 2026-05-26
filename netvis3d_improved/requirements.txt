@@ -1,0 +1,31 @@
+# NetVis3D v2 — Dependencies
+# ──────────────────────────────────────────────────────────────────────────────
+# IMPORTANT: Minimum versions are set to guarantee Python 3.14 compatibility.
+#
+# pydantic < 2.11  ships pydantic-core built with PyO3 ≤ 0.21 (max Python 3.12).
+# pydantic ≥ 2.11  ships pydantic-core with PyO3 ≥ 0.24 (supports Python 3.14).
+# fastapi  ≥ 0.115 is required for full pydantic v2.11+ compatibility.
+# ──────────────────────────────────────────────────────────────────────────────
+
+# ── Capture ───────────────────────────────────────────────────────────────────
+scapy>=2.5.0
+
+# ── API server ────────────────────────────────────────────────────────────────
+fastapi>=0.115.0
+uvicorn[standard]>=0.29.0
+
+# ── Configuration ─────────────────────────────────────────────────────────────
+# pydantic >= 2.11 ships pre-built cp314 wheels — no Rust compilation needed.
+pydantic>=2.11.0
+pydantic-settings>=2.7.0
+
+# ── CLI output ────────────────────────────────────────────────────────────────
+rich>=13.7.1
+
+# ── Testing ───────────────────────────────────────────────────────────────────
+pytest>=8.2.0
+pytest-asyncio>=0.23.6
+httpx>=0.27.2
+
+# ── Static file serving ───────────────────────────────────────────────────────
+aiofiles>=23.2.1
