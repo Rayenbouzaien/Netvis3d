@@ -269,9 +269,8 @@ pre.json-block::-webkit-scrollbar-thumb{background:var(--border2)}
 <div id="toasts"></div>
 <script>
 const MAX_ROWS=500;
-const token=new URLSearchParams(location.search).get('token')||'';
-const apiBase=token?`?token=${token}`:'';
-const wsUrl=token?`ws://${location.host}/ws?token=${token}`:`ws://${location.host}/ws`;
+const wsProtocol=location.protocol==='https:'?'wss':'ws';
+const wsUrl=`${wsProtocol}://${location.host}/ws`;
 let frameCache={},allRows=[],stats={total:0,http:0,rpc:0,rest:0,tcp:0};
 let filterProto='',filterDir='',searchTerm='',rateCount=0,ws,selectedTr=null;
 
@@ -287,28 +286,37 @@ function connect(){
   ws=new WebSocket(wsUrl);
   ws.onopen=()=>{setStatus('LIVE',true);document.getElementById('sb-ws').textContent='ws connected';toast('WebSocket connected','ok')};
   ws.onclose=(e)=>{
-    if(e.code===4001){setStatus('AUTH REQUIRED',false);toast('Auth required — add ?token=... to URL','err');return}
+    if(e.code===4001){setStatus('AUTH REQUIRED',false);toast('Browser session required. Reload to authenticate.','err');return}
     setStatus('DISCONNECTED',false);document.getElementById('sb-ws').textContent='ws disconnected — retrying…';
     setTimeout(connect,3000)
   };
   ws.onerror=()=>setStatus('ERROR',false);
   ws.onmessage=(e)=>{const{event,data}=JSON.parse(e.data);if(event==='frame'||event==='history')addFrame(data)}
 }
-connect();
-
 function setStatus(text,live){
   const p=document.getElementById('status-pill');
   p.className='header-pill '+(live?'pill-live':'pill-dead');
   document.getElementById('status-text').textContent=text
 }
 
-fetch(`/api/stats${apiBase}`).then(r=>r.ok?r.json():null).then(s=>{
-  if(!s)return;
+async function initializeDashboard(){
+  let response=await fetch('/api/stats');
+  if(response.status===401){
+    const supplied=window.prompt('NetVis3D API token (a short-lived browser session will be created):');
+    if(!supplied){setStatus('AUTH REQUIRED',false);return}
+    const session=await fetch('/api/session',{method:'POST',headers:{'X-API-Key':supplied}});
+    if(!session.ok){setStatus('AUTH FAILED',false);toast('Invalid API token','err');return}
+    response=await fetch('/api/stats')
+  }
+  if(!response.ok){setStatus('API UNAVAILABLE',false);toast('Unable to load API status','err');return}
+  const s=await response.json();
   if(s.interfaces?.[0])document.getElementById('iface-label').textContent=s.interfaces[0];
   const a=document.getElementById('sb-auth');
-  a.textContent=s.auth_enabled?'🔒 auth on':'auth off';
-  a.style.color=s.auth_enabled?'var(--lime)':'var(--text2)'
-});
+  a.textContent=s.auth_enabled?'🔒 session auth':'auth off';
+  a.style.color=s.auth_enabled?'var(--lime)':'var(--text2)';
+  connect()
+}
+initializeDashboard();
 
 function addFrame(f){
   frameCache[f.id]=f;rateCount++;stats.total++;
@@ -388,7 +396,7 @@ function addRadarDot(f){
 async function showDetail(id,tr){
   if(selectedTr)selectedTr.classList.remove('selected');selectedTr=tr;tr.classList.add('selected');
   document.getElementById('detail-title').textContent=`Frame #${id}`;
-  const resp=await fetch(`/api/frames/${id}${apiBase}`);if(!resp.ok){toast('Failed to load frame','err');return}
+  const resp=await fetch(`/api/frames/${id}`);if(!resp.ok){toast('Failed to load frame','err');return}
   const f=await resp.json();
   const body=document.getElementById('detail-body');body.innerHTML='';
   const sec=(t)=>{const w=document.createElement('div');w.className='d-section';const h=document.createElement('div');h.className='d-section-title';h.textContent=t;w.appendChild(h);body.appendChild(w);return w};
