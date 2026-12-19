@@ -247,9 +247,18 @@ class TestAuthentication:
         r = auth_client.get("/api/stats", headers={"X-API-Key": "secret-token"})
         assert r.status_code == 200
 
-    def test_correct_query_token_returns_200(self, auth_client):
+    def test_query_token_is_rejected(self, auth_client):
         r = auth_client.get("/api/stats?token=secret-token")
+        assert r.status_code == 401
+
+    def test_session_exchange_sets_http_only_cookie(self, auth_client):
+        r = auth_client.post("/api/session", headers={"X-API-Key": "secret-token"})
         assert r.status_code == 200
+        assert r.json()["auth_enabled"] is True
+        cookie = r.headers.get("set-cookie", "")
+        assert "netvis3d_session=" in cookie
+        assert "httponly" in cookie.lower()
+        assert auth_client.get("/api/stats").status_code == 200
 
     def test_auth_enabled_true_in_stats(self, auth_client):
         r = auth_client.get("/api/stats", headers={"X-API-Key": "secret-token"})
@@ -271,11 +280,17 @@ class TestWebSocket:
                     break
             assert any(m["event"] == "history" for m in messages)
 
-    def test_ws_rejected_with_wrong_token(self, auth_client):
-        """WebSocket must be closed with code 4001 when token is wrong."""
+    def test_ws_rejected_without_session_cookie(self, auth_client):
+        """WebSocket authentication must not accept URL query-string tokens."""
         with pytest.raises(Exception):
-            with auth_client.websocket_connect("/ws?token=badtoken") as ws:
+            with auth_client.websocket_connect("/ws?token=secret-token") as ws:
                 ws.receive_json()
+
+    def test_ws_accepts_short_lived_session_cookie(self, auth_client):
+        auth_client.post("/api/session", headers={"X-API-Key": "secret-token"})
+        with auth_client.websocket_connect("/ws") as ws:
+            message = ws.receive_json()
+            assert message["event"] == "history"
 
 
 # ── FrameStore unit tests ─────────────────────────────────────────────────────
