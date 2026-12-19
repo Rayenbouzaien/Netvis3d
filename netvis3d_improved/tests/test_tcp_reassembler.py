@@ -190,3 +190,33 @@ def test_reset_clears_all(id_gen):
     assert len(r._streams) > 0
     r.reset()
     assert len(r._streams) == 0
+
+
+# ── Resource-bound regression tests ──────────────────────────────────────────
+
+def test_oversized_single_segment_is_rejected(id_gen):
+    from capture.tcp_reassembler import _MAX_BUF_BYTES
+
+    r = TCPReassembler(next_id=id_gen)
+    frames = r.feed(_make_meta(), b"x" * (_MAX_BUF_BYTES + 1))
+    assert frames == []
+    assert len(r._streams) == 0
+
+
+def test_aggregate_buffer_budget_evicts_oldest_stream(id_gen, monkeypatch):
+    import capture.tcp_reassembler as reassembler_module
+
+    monkeypatch.setattr(reassembler_module, "_MAX_TOTAL_BUF_BYTES", 10)
+    r = TCPReassembler(next_id=id_gen)
+    first = _make_meta(src_ip="1.1.1.1")
+    second = _make_meta(src_ip="3.3.3.3")
+
+    assert r.feed(first, b"GET /a") == []
+    first_key = (first.src_ip, first.src_port, first.dst_ip, first.dst_port)
+    assert first_key in r._streams
+
+    assert r.feed(second, b"GET /b") == []
+    second_key = (second.src_ip, second.src_port, second.dst_ip, second.dst_port)
+    assert first_key not in r._streams
+    assert second_key in r._streams
+    assert sum(len(stream.buf) for stream in r._streams.values()) <= 10
