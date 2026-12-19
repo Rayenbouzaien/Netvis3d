@@ -375,9 +375,21 @@ async def websocket_endpoint(websocket: WebSocket):
     Real-time frame stream via WebSocket.
     Auth: browser session cookie; never put reusable API tokens in WebSocket URLs.
     """
-    if settings.api_token and not _valid_session(websocket.cookies.get(SESSION_COOKIE)):
+    session_cookie = websocket.cookies.get(SESSION_COOKIE)
+    if settings.api_token and not _valid_session(session_cookie):
         await websocket.close(code=4001, reason="Unauthorized")
         return
+
+    expiry_task = None
+    if settings.api_token and session_cookie:
+        expires_at = int(session_cookie.split(".", 1)[0])
+        remaining = max(0, expires_at - int(time.time()))
+
+        async def expire_session():
+            await asyncio.sleep(remaining)
+            await websocket.close(code=4001, reason="Session expired")
+
+        expiry_task = asyncio.create_task(expire_session())
 
     await manager.connect(websocket)
 
@@ -394,6 +406,10 @@ async def websocket_endpoint(websocket: WebSocket):
         while True:
             await websocket.receive_text()   # keep-alive; pushes via broadcast
     except WebSocketDisconnect:
+        pass
+    finally:
+        if expiry_task:
+            expiry_task.cancel()
         await manager.disconnect(websocket)
 
 
