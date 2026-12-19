@@ -287,7 +287,8 @@ class TestWebSocket:
                 ws.receive_json()
 
     def test_ws_accepts_short_lived_session_cookie(self, auth_client):
-        auth_client.post("/api/session", headers={"X-API-Key": "secret-token"})
+        # The module-level auth_client fixture configures the token "test-token".
+        auth_client.post("/api/session", headers={"X-API-Key": "test-token"})
         cookie = auth_client.cookies.get("netvis3d_session")
         assert cookie
         # Starlette's websocket test transport does not automatically copy the
