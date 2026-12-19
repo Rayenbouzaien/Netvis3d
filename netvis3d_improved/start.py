@@ -3,7 +3,7 @@
 NetVis3D — Automated Launcher with persistent logging
 ======================================================
 All output is saved to logs/:
-  startup.log  pip.log  tests.log  server.log  sniffer.log
+  startup.log  pip.log  tests.log  server.log
 
 Usage:
   python start.py               # full setup + launch
@@ -404,9 +404,8 @@ def run_tests() -> None:
     env = {**os.environ, "PYTHONPATH": str(ROOT)}
     rc = _run(
         cmd=[str(VENV_PY), "-m", "pytest", "tests/",
-             "--ignore=tests/test_api.py",
              "-v", "--tb=short", "--no-header"],
-        log_path=TESTS_LOG, label="pytest", env=env, check=False,
+        log_path=TESTS_LOG, label="pytest", env=env, check=True,
     )
     if rc == 0:
         ok("All tests passed"); _log.info("Tests PASSED")
@@ -441,17 +440,11 @@ def launch(args) -> None:
     ok(f"Swagger docs → {url}/docs")
     _log.info(f"uvicorn pid={srv.pid}")
 
-    info(f"Starting sniffer… (output → {SNIFFER_LOG.name})")
-    snf = subprocess.Popen(
-        [str(VENV_PY), "-m", "capture.sniffer"],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        cwd=str(ROOT), env=env,
-        text=True, encoding="utf-8", errors="replace", bufsize=1,
-    )
-    procs.append(("Sniffer", snf, SNIFFER_LOG))
-    threading.Thread(target=_stream, args=(snf, SNIFFER_LOG, "sniffer"), daemon=True).start()
-    ok("Packet sniffer started")
-    _log.info(f"sniffer pid={snf.pid}")
+    # FastAPI lifespan owns the single capture lifecycle and starts/stops
+    # the Sniffer instance connected to the API's FrameStore. A second
+    # standalone process would capture into a separate store and never feed
+    # frames to the dashboard.
+    info("Packet capture is managed by the API server lifespan.")
 
     if not args.no_browser:
         def _open():
@@ -471,7 +464,6 @@ def launch(args) -> None:
     print(c("    pip.log      — dependency install output", DIM))
     print(c("    tests.log    — pytest results", DIM))
     print(c("    server.log   — API server / uvicorn", DIM))
-    print(c("    sniffer.log  — packet capture", DIM))
     print(c("  ══════════════════════════════════════════════", CYAN))
     print()
     print(c("  Press Ctrl+C to stop all services.", DIM))
