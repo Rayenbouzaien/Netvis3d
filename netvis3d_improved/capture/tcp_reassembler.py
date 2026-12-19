@@ -23,6 +23,7 @@ from capture.pipeline import dissect_frame   # single source of dissection truth
 _MAX_STREAMS        = 4_096    # evict oldest when exceeded
 _STREAM_TTL_SECONDS = 120      # evict idle streams after 2 minutes
 _MAX_BUF_BYTES      = 1 << 20  # 1 MB per stream — discard runaway buffers
+_MAX_TOTAL_BUF_BYTES = 16 << 20  # 16 MB aggregate cap across all active streams
 
 
 # ── Stream state ──────────────────────────────────────────────────────────────
@@ -78,12 +79,24 @@ class TCPReassembler:
         if not payload:
             return []
 
+        # Reject a single oversized segment instead of appending it after
+        # clearing the stream (which previously allowed >1 MiB allocations).
+        if len(payload) > _MAX_BUF_BYTES:
+            self._delete(key)
+            return []
+
         stream = self._get_or_create(key)
         stream.last_seen = time.monotonic()
 
-        # Overflow guard — clear rather than keep corrupt data
+        # Per-stream overflow guard.
         if len(stream.buf) + len(payload) > _MAX_BUF_BYTES:
             stream.buf.clear()
+
+        # Enforce a global memory budget. Evict least-recently-used streams
+        # other than the stream currently receiving data.
+        if not self._make_room(key, len(payload)):
+            self._delete(key)
+            return []
 
         stream.buf += payload
 
@@ -114,6 +127,18 @@ class TCPReassembler:
 
     def _delete(self, key: tuple) -> None:
         self._streams.pop(key, None)
+
+    def _make_room(self, current_key: tuple, required_bytes: int) -> bool:
+        total = sum(len(stream.buf) for stream in self._streams.values())
+        while total + required_bytes > _MAX_TOTAL_BUF_BYTES:
+            oldest_key = next(
+                (key for key in self._streams if key != current_key), None
+            )
+            if oldest_key is None:
+                return False
+            evicted = self._streams.pop(oldest_key)
+            total -= len(evicted.buf)
+        return True
 
     def _evict_stale(self) -> None:
         now  = time.monotonic()

@@ -4,7 +4,7 @@ A powerful, real-time network packet analysis and visualization platform with an
 
 ![Status](https://img.shields.io/badge/status-stable-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![License](https://img.shields.io/badge/license-MIT-green)
+![License](https://img.shields.io/badge/license-not%20declared-lightgrey)
 
 ## 🎯 Features
 
@@ -31,8 +31,8 @@ A powerful, real-time network packet analysis and visualization platform with an
 ### 1. Clone & Setup
 
 ```bash
-git clone <repository-url>
-cd netvis3d_improved
+git clone https://github.com/Rayenbouzaien/Netvis3d.git
+cd Netvis3d/netvis3d_improved
 ```
 
 ### 2. Automated Installation & Launch
@@ -46,9 +46,9 @@ This will:
 - ✅ Check Python version compatibility
 - ✅ Create virtual environment
 - ✅ Install dependencies from `requirements.txt`
-- ✅ Run test suite (112 tests)
+- ✅ Run the complete pytest suite (including API tests)
 - ✅ Start API server (http://127.0.0.1:8000)
-- ✅ Launch packet sniffer
+- ✅ Start the API and its single managed packet-capture lifecycle
 - ✅ Open dashboard in browser
 
 **Skip tests for faster startup:**
@@ -69,11 +69,8 @@ You should see:
 ### 4. Populate Dashboard (Demo)
 
 **Option A: Live Packet Capture**
-- Run in **Administrator terminal**:
-  ```bash
-  .venv/Scripts/python.exe -m capture.sniffer
-  ```
-- Generate network traffic (browse websites, API calls)
+- Run the launcher with the required capture permissions.
+- Generate authorized network traffic (browse websites, API calls)
 - Frames appear in dashboard in real-time
 
 **Option B: Inject Demo Data**
@@ -234,7 +231,7 @@ Edit `.env` file or set environment variables:
 # API Server
 API_HOST=127.0.0.1
 API_PORT=8000
-API_TOKEN=                      # Leave blank to disable authentication
+API_TOKEN=                      # Blank is allowed only for loopback binds
 
 # Packet Capture
 CAPTURE_INTERFACE=              # Auto-detect if blank
@@ -261,7 +258,7 @@ Run specific test module:
 - ✅ TCP stream reassembly (11 tests)
 - ✅ API endpoints (15+ tests)
 - ✅ Integration tests (10+ tests)
-- **Total: 112 tests, all passing**
+- Run `pytest tests/ -v` to obtain the current pass/fail count. The repository does not publish a hard-coded test count.
 
 ## 🔧 Usage Examples
 
@@ -272,12 +269,7 @@ Run specific test module:
 python start.py --skip-tests
 ```
 
-**Terminal 2 (Admin) - Start sniffer:**
-```bash
-.venv/Scripts/python.exe -m capture.sniffer
-```
-
-**Terminal 3 - Generate traffic:**
+**Terminal 2 - Generate authorized traffic:**
 ```bash
 curl http://www.example.com
 ```
@@ -317,7 +309,7 @@ for frame in response.json():
 **Windows:** Packet capture requires Administrator privileges.
 ```bash
 # Run in Administrator PowerShell
-.venv/Scripts/python.exe -m capture.sniffer
+python -m capture.sniffer
 ```
 
 **Linux/macOS:** Use `sudo`:
@@ -365,10 +357,7 @@ Ensure `pydantic >= 2.11.0`:
 
 ## 📊 Performance
 
-- **Throughput:** 10,000+ frames/second (demo mode)
-- **Memory:** ~50 MB for 1,000 frames in-memory buffer
-- **Dashboard:** 60 FPS WebGL rendering
-- **API Latency:** <50ms for typical queries
+Performance figures are not published until reproducible benchmark scripts, test environments, and measurement results are committed.
 
 ## 🔐 Security
 
@@ -377,7 +366,7 @@ Ensure `pydantic >= 2.11.0`:
 To enable API token authentication:
 
 ```env
-API_TOKEN=your-secret-token-here
+API_TOKEN=<at-least-32-character-random-token>
 ```
 
 Then include token in requests:
@@ -386,8 +375,9 @@ Then include token in requests:
 # Header
 curl -H "X-API-Key: your-secret-token-here" http://localhost:8000/api/frames
 
-# Query parameter
-curl "http://localhost:8000/api/frames?token=your-secret-token-here"
+# Query-string authentication is retained for compatibility, but avoid it outside
+# isolated local testing: URLs can be retained in browser history and logs.
+curl "http://localhost:8000/api/frames?token=<token>"
 ```
 
 ### CORS
@@ -428,7 +418,7 @@ python start.py
 
 ## 📄 License
 
-MIT License - See LICENSE file for details.
+No license file is currently published. The MIT badge/claim was removed because a license must not be asserted without the corresponding license text and confirmed ownership. Add a license only after the project owner confirms the intended terms.
 
 ## 🤝 Contributing
 

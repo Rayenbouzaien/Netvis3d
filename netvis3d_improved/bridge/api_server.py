@@ -365,6 +365,10 @@ const MAX_ROWS = 500;
 let stats = {total:0, http:0, rpc:0, err:0};
 let frames = {};
 const token = new URLSearchParams(location.search).get('token') || '';
+const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[ch]));
+const safeColor = value => /^#[0-9a-f]{6}$/i.test(value || '') ? value : '#4f7cff';
 const wsUrl = token ? `ws://${location.host}/ws?token=${token}` : `ws://${location.host}/ws`;
 
 const ws = new WebSocket(wsUrl);
@@ -400,17 +404,17 @@ function prependRow(f) {
                : f.status    ? `${f.status}`
                : f.rpc_method ? `rpc: ${f.rpc_method}`
                : '';
-  const color = f.color || '#4f7cff';
+  const color = safeColor(f.color);
   const tr = document.createElement('tr');
   tr.setAttribute('data-id', f.id);
   tr.innerHTML = `
-    <td style="color:#7a85a8">#${f.id}</td>
-    <td style="color:#7a85a8">${ts}</td>
-    <td><span class="dot" style="background:${color}"></span>${app.toUpperCase()}</td>
-    <td style="color:${f.direction === 'request' ? '#00d4aa' : '#4f7cff'}">${f.direction || ''}</td>
-    <td>${f.src || ''}</td>
-    <td>${f.dst || ''}</td>
-    <td style="color:#7a85a8">${detail}</td>`;
+    <td style="color:#7a85a8">#${escapeHTML(f.id)}</td>
+    <td style="color:#7a85a8">${escapeHTML(ts)}</td>
+    <td><span class="dot" style="background:${color}"></span>${escapeHTML(app.toUpperCase())}</td>
+    <td style="color:${f.direction === 'request' ? '#00d4aa' : '#4f7cff'}">${escapeHTML(f.direction || '')}</td>
+    <td>${escapeHTML(f.src || '')}</td>
+    <td>${escapeHTML(f.dst || '')}</td>
+    <td style="color:#7a85a8">${escapeHTML(detail)}</td>`;
   tr.onclick = () => showDetail(f.id);
   tbody.prepend(tr);
   const rows = tbody.querySelectorAll('tr');
@@ -428,7 +432,7 @@ async function showDetail(id) {
     if (v === null || v === undefined) return;
     const d = document.createElement('div');
     d.className = 'kv';
-    d.innerHTML = `<span class="k">${k}</span><span class="v" style="color:${color||''}">${v}</span>`;
+    d.innerHTML = `<span class="k">${escapeHTML(k)}</span><span class="v" style="color:${safeColor(color)}">${escapeHTML(v)}</span>`;
     panel.appendChild(d);
   };
   kv('ID', f.id); kv('Time', new Date(f.ts*1000).toISOString());
