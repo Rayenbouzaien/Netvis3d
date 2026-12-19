@@ -27,6 +27,28 @@ python -m pytest tests/ -v
 
 The launcher and CI run the complete test suite. A passing test run is not a substitute for testing live packet capture on the target operating system.
 
+## CI and repository protection
+
+Pull requests targeting `main` must pass the required GitHub Actions checks before they can be merged. The active `main-ci-protection` ruleset also blocks branch deletion and force pushes, requires the branch to be up to date, and enforces CodeQL/code-quality findings at the configured thresholds.
+
+Required checks:
+
+- `CI / Python 3.11 / ubuntu-latest`
+- `CI / Python 3.11 / windows-latest`
+- `CI / Python 3.14 / ubuntu-latest`
+- `CI / Python 3.14 / windows-latest`
+- `Security / Python dependency audit`
+- `Security / CodeQL analysis`
+
+CI runs the complete pytest suite on Ubuntu and Windows with Python 3.11 and 3.14. Security automation runs `pip-audit` against declared dependencies and CodeQL analysis. Dependabot checks pip dependencies and GitHub Actions weekly. See the [CI workflow](.github/workflows/ci.yml), [Security workflow](.github/workflows/security.yml), and [Dependabot configuration](.github/dependabot.yml).
+
+Before opening a pull request, run the local suite from `netvis3d_improved`:
+
+```bash
+python -m pip install -r requirements.txt
+python -m pytest tests/ -v
+```
+
 ## Security
 
 - Unauthenticated operation is restricted to loopback addresses.
