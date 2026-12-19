@@ -282,7 +282,7 @@ curl http://www.example.com
 .venv/Scripts/python.exe -m tools.replay --url http://localhost:8000
 ```
 
-Injects 13 pre-recorded exchanges:
+Injects 11 pre-recorded exchanges:
 - 6 HTTP requests/responses (GET, POST, DELETE)
 - 4 JSON-RPC calls
 - 3 Error responses (404, 500)
@@ -301,6 +301,30 @@ response = requests.get(
 for frame in response.json():
     print(f"{frame['src']} → {frame['dst']}: {frame['method']} {frame['uri']}")
 ```
+
+
+## Windows/Npcap runtime acceptance
+
+The automated GitHub Actions matrix verifies the Python test suite on Windows and Ubuntu, but it does not prove that Npcap is installed or that live capture works on a real Windows host. Run the dedicated acceptance harness on the target Windows machine.
+
+1. Install Npcap from its official installer and select the compatibility option for WinPcap API if the environment requires it.
+2. Open **PowerShell as Administrator** in `netvis3d_improved`.
+3. Install the project requirements into the project virtual environment if not already installed:
+   ```powershell
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+4. Run the acceptance check:
+   ```powershell
+   .\.venv\Scripts\python.exe .\tools\validate_windows_runtime.py
+   ```
+
+The harness verifies the Npcap service and Scapy interface enumeration, starts one local Uvicorn process (the FastAPI lifespan owns the single managed sniffer), checks the dashboard and authenticated API, replays synthetic demo exchanges, verifies that frames appear through REST, and sends a graceful shutdown signal. It does not generate external traffic or save packet captures.
+
+Evidence is written to:
+- `logs/windows-runtime-validation.json` — machine-readable results, OS/Python details, interfaces, and pass/fail checks.
+- `logs/windows-runtime-validation-server.log` — API, sniffer startup, and shutdown output.
+
+A successful run must report `"status": "passed"` and pass all checks, including `single_managed_sniffer_start`, `demo_replay_to_rest`, and `graceful_api_and_capture_shutdown`. Attach both evidence files to Netvis3d issue #2 (redact any sensitive interface or environment information before publishing). The repository audit remains open until this target-host evidence is reviewed.
 
 ## 🐛 Troubleshooting
 
