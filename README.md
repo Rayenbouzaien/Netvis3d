@@ -59,4 +59,6 @@ python -m pytest tests/ -v
 
 ## License
 
-No license is currently declared. Do not assume the project is MIT-licensed until a license file is added and ownership/permission is confirmed.
+NetVis3D is released under the [MIT License](LICENSE). It is provided for educational and research purposes. The license permits use, modification, and redistribution, including in other contexts; it does not impose an educational-use-only restriction.
+
+The software is provided "as is", without warranty of any kind. The license includes a limitation of liability to the extent permitted by applicable law. Users are responsible for ensuring that their use of the software complies with applicable laws and that they have authorization to capture or inspect network traffic.
