@@ -100,6 +100,14 @@ class InjectFrameRequest(BaseModel):
     direction: Optional[str] = Field(default=None, max_length=16)
     color: str = Field(default="#4f7cff", max_length=16)
     anomaly_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    # Fields emitted by NetworkFrame.to_summary() for replay clients.
+    flags: Optional[list[str]] = Field(default=None, max_length=8)
+    method: Optional[str] = Field(default=None, max_length=16)
+    uri: Optional[str] = Field(default=None, max_length=4096)
+    status: Optional[int] = Field(default=None, ge=100, le=599)
+    rpc_method: Optional[str] = Field(default=None, max_length=256)
+    rpc_id: Optional[str | int] = None
+    rpc_error: Optional[bool] = None
     http_request: Optional[dict] = None
     http_response: Optional[dict] = None
     jsonrpc_request: Optional[dict] = None
