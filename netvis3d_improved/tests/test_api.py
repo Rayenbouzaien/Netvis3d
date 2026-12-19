@@ -324,3 +324,36 @@ class TestFrameStore:
         stats = store.get_stats()
         assert stats["total"] == 10
         assert stats["by_method"]["POST"] == 10
+
+
+
+# ── Injection validation and request limits ───────────────────────────────────
+
+class TestFrameInjection:
+    def test_accepts_valid_summary_frame(self, client):
+        payload = {
+            "id": 50, "ts": time.time(), "src": "10.0.0.1:1234",
+            "dst": "10.0.0.2:80", "app": "http", "direction": "request",
+            "payload_len": 128,
+        }
+        response = client.post("/api/inject", json=payload)
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok", "frame_id": 50}
+
+    def test_rejects_unknown_top_level_fields(self, client):
+        response = client.post("/api/inject", json={"id": 1, "unexpected": "value"})
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Invalid frame data."
+
+    def test_rejects_invalid_port(self, client):
+        response = client.post("/api/inject", json={"src_port": 70000})
+        assert response.status_code == 400
+
+    def test_rejects_oversized_body(self, client):
+        response = client.post(
+            "/api/inject",
+            content=b"x" * (256 * 1024 + 1),
+            headers={"content-type": "application/json"},
+        )
+        assert response.status_code == 413
+        assert response.json()["detail"] == "Request body too large."
