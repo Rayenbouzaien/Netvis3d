@@ -119,6 +119,10 @@ def main() -> int:
         env["API_HOST"] = "127.0.0.1"
         env["API_PORT"] = str(free_local_port())
         env["API_TOKEN"] = secrets.token_urlsafe(40)
+        # Rich prints Unicode (for example arrows/checkmarks); force UTF-8 in
+        # child processes so Windows legacy cp1252 consoles cannot abort replay.
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
         port = int(env["API_PORT"])
         base_url = f"http://127.0.0.1:{port}"
 
@@ -193,6 +197,8 @@ def main() -> int:
                 env=env,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=30,
             )
             report["replay_exit_code"] = replay.returncode
