@@ -288,7 +288,13 @@ class TestWebSocket:
 
     def test_ws_accepts_short_lived_session_cookie(self, auth_client):
         auth_client.post("/api/session", headers={"X-API-Key": "secret-token"})
-        with auth_client.websocket_connect("/ws") as ws:
+        cookie = auth_client.cookies.get("netvis3d_session")
+        assert cookie
+        # Starlette's websocket test transport does not automatically copy the
+        # HTTP client's cookie jar into the websocket handshake.
+        with auth_client.websocket_connect(
+            "/ws", headers={"cookie": f"netvis3d_session={cookie}"}
+        ) as ws:
             message = ws.receive_json()
             assert message["event"] == "history"
 
