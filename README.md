@@ -1,3 +1,5 @@
+[![CI](https://github.com/Rayenbouzaien/Netvis3d/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Rayenbouzaien/Netvis3d/actions/workflows/ci.yml) [![Security](https://github.com/Rayenbouzaien/Netvis3d/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/Rayenbouzaien/Netvis3d/actions/workflows/security.yml)
+
 # NetVis3D
 
 NetVis3D is a Python-based network traffic analysis and visualization project. It captures authorized TCP traffic, dissects supported HTTP/JSON-RPC payloads, reassembles TCP streams, and exposes a local FastAPI/WebSocket dashboard.
