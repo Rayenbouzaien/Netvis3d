@@ -441,7 +441,7 @@ INLINE_UI = """<!DOCTYPE html>
   <span style="color:#7a85a8;font-size:11px" id="iface-label"></span>
   <span style="color:#7a85a8;font-size:11px;margin-left:auto" id="auth-label"></span>
 </header>
-<div id="auth-banner">Authentication enabled — pass ?token=YOUR_TOKEN to access the API.</div>
+<div id="auth-banner">Authentication enabled — enter your API token to create a short-lived browser session.</div>
 <div id="stats">
   <div class="stat"><div class="val" id="s-total">0</div><div class="lbl">Total Frames</div></div>
   <div class="stat"><div class="val" id="s-http" style="color:#4f7cff">0</div><div class="lbl">HTTP</div></div>
@@ -467,20 +467,21 @@ INLINE_UI = """<!DOCTYPE html>
 const MAX_ROWS = 500;
 let stats = {total:0, http:0, rpc:0, err:0};
 let frames = {};
-const token = new URLSearchParams(location.search).get('token') || '';
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 }[ch]));
 const safeColor = value => /^#[0-9a-f]{6}$/i.test(value || '') ? value : '#4f7cff';
-const wsUrl = token ? `ws://${location.host}/ws?token=${token}` : `ws://${location.host}/ws`;
-
-const ws = new WebSocket(wsUrl);
+let ws;
+function connectSocket() {
+const wsProtocol = location.protocol === 'https:' ? 'wss' : 'ws';
+const ws = new WebSocket(`${wsProtocol}://${location.host}/ws`);
 ws.onopen  = () => { document.getElementById('status-badge').textContent = '● LIVE'; document.getElementById('status-badge').className='badge live'; };
 ws.onclose = (e) => {
   document.getElementById('status-badge').textContent = e.code === 4001 ? '● AUTH REQUIRED' : '● STOPPED';
   document.getElementById('status-badge').className='badge stopped';
 };
 ws.onmessage = e => { const msg = JSON.parse(e.data); addFrame(msg.data); };
+}
 
 function addFrame(f) {
   frames[f.id] = f;
@@ -525,8 +526,7 @@ function prependRow(f) {
 }
 
 async function showDetail(id) {
-  const url = token ? `/api/frames/${id}?token=${token}` : `/api/frames/${id}`;
-  const resp = await fetch(url);
+  const resp = await fetch(`/api/frames/${id}`);
   if (!resp.ok) return;
   const f    = await resp.json();
   const panel = document.getElementById('detail-content');
@@ -596,14 +596,22 @@ async function showDetail(id) {
 
 function closeDetail() { document.getElementById('detail').classList.remove('open'); }
 
-const statsUrl = token ? `/api/stats?token=${token}` : '/api/stats';
-fetch(statsUrl).then(r => r.ok ? r.json() : null).then(s => {
-  if (!s) return;
-  document.getElementById('iface-label').textContent = 'Interface: ' + (s.interfaces[0] || '—');
-  if (s.auth_enabled) {
-    document.getElementById('auth-label').textContent = '🔒 Auth enabled';
+async function initializeFallback() {
+  let response = await fetch('/api/stats');
+  if (response.status === 401) {
+    const supplied = window.prompt('NetVis3D API token (creates a 10-minute browser session):');
+    if (!supplied) return;
+    const session = await fetch('/api/session', {method: 'POST', headers: {'X-API-Key': supplied}});
+    if (!session.ok) { alert('Invalid API token.'); return; }
+    response = await fetch('/api/stats');
   }
-});
+  if (!response.ok) return;
+  const s = await response.json();
+  document.getElementById('iface-label').textContent = 'Interface: ' + (s.interfaces[0] || '—');
+  if (s.auth_enabled) document.getElementById('auth-label').textContent = '🔒 Session auth';
+  connectSocket();
+}
+initializeFallback();
 </script>
 </body>
 </html>
