@@ -33,12 +33,12 @@ Pull requests targeting `main` must pass the required GitHub Actions checks befo
 
 Required checks:
 
-- `CI / Python 3.11 / ubuntu-latest`
-- `CI / Python 3.11 / windows-latest`
-- `CI / Python 3.14 / ubuntu-latest`
-- `CI / Python 3.14 / windows-latest`
-- `Security / Python dependency audit`
-- `Security / CodeQL analysis`
+- `Python 3.11 / ubuntu-latest`
+- `Python 3.11 / windows-latest`
+- `Python 3.14 / ubuntu-latest`
+- `Python 3.14 / windows-latest`
+- `Python dependency audit`
+- `CodeQL analysis`
 
 CI runs the complete pytest suite on Ubuntu and Windows with Python 3.11 and 3.14. Security automation runs `pip-audit` against declared dependencies and CodeQL analysis. Dependabot checks pip dependencies and GitHub Actions weekly. See the [CI workflow](.github/workflows/ci.yml), [Security workflow](.github/workflows/security.yml), and [Dependabot configuration](.github/dependabot.yml).
 
