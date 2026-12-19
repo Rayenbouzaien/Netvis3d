@@ -247,9 +247,18 @@ class TestAuthentication:
         r = auth_client.get("/api/stats", headers={"X-API-Key": "secret-token"})
         assert r.status_code == 200
 
-    def test_correct_query_token_returns_200(self, auth_client):
+    def test_query_token_is_rejected(self, auth_client):
         r = auth_client.get("/api/stats?token=secret-token")
+        assert r.status_code == 401
+
+    def test_session_exchange_sets_http_only_cookie(self, auth_client):
+        r = auth_client.post("/api/session", headers={"X-API-Key": "secret-token"})
         assert r.status_code == 200
+        assert r.json()["auth_enabled"] is True
+        cookie = r.headers.get("set-cookie", "")
+        assert "netvis3d_session=" in cookie
+        assert "httponly" in cookie.lower()
+        assert auth_client.get("/api/stats").status_code == 200
 
     def test_auth_enabled_true_in_stats(self, auth_client):
         r = auth_client.get("/api/stats", headers={"X-API-Key": "secret-token"})
@@ -271,11 +280,24 @@ class TestWebSocket:
                     break
             assert any(m["event"] == "history" for m in messages)
 
-    def test_ws_rejected_with_wrong_token(self, auth_client):
-        """WebSocket must be closed with code 4001 when token is wrong."""
+    def test_ws_rejected_without_session_cookie(self, auth_client):
+        """WebSocket authentication must not accept URL query-string tokens."""
         with pytest.raises(Exception):
-            with auth_client.websocket_connect("/ws?token=badtoken") as ws:
+            with auth_client.websocket_connect("/ws?token=secret-token") as ws:
                 ws.receive_json()
+
+    def test_ws_accepts_short_lived_session_cookie(self, auth_client):
+        # The module-level auth_client fixture configures the token "test-token".
+        auth_client.post("/api/session", headers={"X-API-Key": "test-token"})
+        cookie = auth_client.cookies.get("netvis3d_session")
+        assert cookie
+        # Starlette's websocket test transport does not automatically copy the
+        # HTTP client's cookie jar into the websocket handshake.
+        with auth_client.websocket_connect(
+            "/ws", headers={"cookie": f"netvis3d_session={cookie}"}
+        ) as ws:
+            message = ws.receive_json()
+            assert message["event"] == "history"
 
 
 # ── FrameStore unit tests ─────────────────────────────────────────────────────
@@ -309,3 +331,40 @@ class TestFrameStore:
         stats = store.get_stats()
         assert stats["total"] == 10
         assert stats["by_method"]["POST"] == 10
+
+
+
+# ── Injection validation and request limits ───────────────────────────────────
+
+class TestFrameInjection:
+    def test_accepts_valid_summary_frame(self, client):
+        payload = {
+            "id": 50, "ts": time.time(), "src": "10.0.0.1:1234",
+            "dst": "10.0.0.2:80", "app": "http", "direction": "request",
+            "method": "GET", "uri": "/demo", "payload_len": 128, "flags": ["ACK"],
+        }
+        response = client.post("/api/inject", json=payload)
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok", "frame_id": 50}
+        detail = client.get("/api/frames/50")
+        assert detail.status_code == 200
+        assert detail.json()["http_request"]["method"] == "GET"
+        assert detail.json()["http_request"]["uri"] == "/demo"
+
+    def test_rejects_unknown_top_level_fields(self, client):
+        response = client.post("/api/inject", json={"id": 1, "unexpected": "value"})
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Invalid frame data."
+
+    def test_rejects_invalid_port(self, client):
+        response = client.post("/api/inject", json={"src_port": 70000})
+        assert response.status_code == 400
+
+    def test_rejects_oversized_body(self, client):
+        response = client.post(
+            "/api/inject",
+            content=b"x" * (256 * 1024 + 1),
+            headers={"content-type": "application/json"},
+        )
+        assert response.status_code == 413
+        assert response.json()["detail"] == "Request body too large."

@@ -30,6 +30,7 @@ from rich import print as rprint
 from capture.models import NetworkFrame, AppProtocol
 from capture.dissectors import http_dissector, json_dissector
 from capture.tcp_reassembler import TCPReassembler
+from config import settings
 
 console = Console()
 
@@ -330,7 +331,8 @@ def print_summary_table(frames: list[NetworkFrame]):
 
 async def post_to_api(frames: list[NetworkFrame], api_url: str):
     """POST each frame's summary to the running API server for live dashboard testing."""
-    async with httpx.AsyncClient() as client:
+    headers = {"X-API-Key": settings.api_token} if settings.api_token else {}
+    async with httpx.AsyncClient(headers=headers) as client:
         ok = err = 0
         for f in frames:
             try:

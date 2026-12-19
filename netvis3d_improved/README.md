@@ -13,7 +13,7 @@ A powerful, real-time network packet analysis and visualization platform with an
 - **Interactive 3D Dashboard**: WebGL-based network visualization with live frame streaming
 - **TCP Stream Reassembly**: Intelligent PDU extraction from fragmented TCP segments
 - **Demo Mode**: Built-in replay tool with 13 pre-recorded HTTP/JSON-RPC exchanges
-- **RESTful API**: Complete REST interface with optional authentication
+- **RESTful API**: REST interface with header authentication and short-lived browser sessions
 - **WebSocket Support**: Real-time frame streaming to connected clients
 - **Cross-Platform**: Runs on Windows (Npcap), macOS, and Linux
 
@@ -149,7 +149,7 @@ Get network statistics and system status.
 List available network interfaces for capture.
 
 #### `POST /api/inject`
-Inject pre-formatted frames into the store (useful for testing/demo).
+Inject pre-formatted frames into the store (useful for testing/demo). Requests are limited to 256 KiB and validated against a strict top-level schema; unknown fields are rejected.
 
 **Request Body:**
 ```json
@@ -209,7 +209,7 @@ netvis3d_improved/
 │           └── index.html      # Dashboard UI
 ├── tools/                       # Utility scripts
 │   └── replay.py               # Demo frame injector
-├── tests/                       # Comprehensive test suite (112 tests)
+├── tests/                       # Automated test suite
 │   ├── test_http_dissector.py
 │   ├── test_json_dissector.py
 │   ├── test_tcp_reassembler.py
@@ -363,22 +363,25 @@ Performance figures are not published until reproducible benchmark scripts, test
 
 ### Authentication
 
-To enable API token authentication:
+Set a strong API token to enable authentication:
 
 ```env
 API_TOKEN=<at-least-32-character-random-token>
 ```
 
-Then include token in requests:
+- API clients send the token in the `X-API-Key` request header.
+- The dashboard prompts for the token and exchanges it for a 10-minute, `HttpOnly`, `SameSite=Strict` browser-session cookie.
+- WebSocket authentication uses that cookie. Reusable API tokens are not accepted in URL query strings.
+- The demo replay tool reads `API_TOKEN` from the project `.env` and sends it as a request header.
+- Non-loopback binds require a token of at least 32 characters. Use TLS/WSS and network restrictions for remote access; do not expose the development server directly to the public internet.
 
 ```bash
-# Header
 curl -H "X-API-Key: your-secret-token-here" http://localhost:8000/api/frames
-
-# Query-string authentication is retained for compatibility, but avoid it outside
-# isolated local testing: URLs can be retained in browser history and logs.
-curl "http://localhost:8000/api/frames?token=<token>"
 ```
+
+### Packet-capture privacy
+
+Capture only traffic you own or are explicitly authorized to inspect. Captured HTTP headers and bodies may contain credentials, session cookies, personal information, or application data. Use narrow capture filters, restrict access to the dashboard, and do not publish screenshots, logs, or captures containing sensitive traffic. Frames are held in a bounded in-memory store and are cleared when the API process restarts; this is not a redaction or data-loss-prevention control. Review applicable laws and organizational policies before capturing traffic.
 
 ### CORS
 

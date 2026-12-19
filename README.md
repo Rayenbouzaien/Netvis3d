@@ -31,7 +31,7 @@ The launcher and CI run the complete test suite. A passing test run is not a sub
 - Non-loopback binds require an API token of at least 32 characters.
 - Capture only traffic you are authorized to inspect; packet payloads can contain credentials and personal data.
 - Do not expose the API publicly without TLS/WSS, network restrictions, and a reviewed authentication/deployment design.
-- Query-string token authentication remains for compatibility and can leak through URLs and logs; prefer the X-API-Key header for API clients.
+- API clients authenticate with the `X-API-Key` header. The browser dashboard exchanges the token for a 10-minute `HttpOnly`, `SameSite=Strict` session cookie; WebSocket connections use that cookie. Reusable tokens are not accepted in URL query strings.
 
 ## License
 

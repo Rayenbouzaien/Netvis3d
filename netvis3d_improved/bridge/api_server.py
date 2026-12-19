@@ -3,14 +3,18 @@
 
 from __future__ import annotations
 import asyncio
+import hashlib
+import hmac
+import ipaddress
 import json
 import threading
 import time
 from typing import Optional
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query, HTTPException, Security, Depends
-from fastapi.security import APIKeyHeader, APIKeyQuery
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query, HTTPException, Security, Depends, Request, Response
+from fastapi.security import APIKeyHeader
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,23 +32,86 @@ from config import settings
 #   - Set API_TOKEN in .env to enable; leave blank for localhost dev.
 
 _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
-_api_key_query  = APIKeyQuery(name="token",       auto_error=False)
+SESSION_COOKIE = "netvis3d_session"
+SESSION_TTL_SECONDS = 600
+MAX_INJECT_BODY_BYTES = 256 * 1024
+
+
+def _session_signature(expires_at: str) -> str:
+    return hmac.new(
+        settings.api_token.encode("utf-8"),
+        expires_at.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _valid_session(value: Optional[str]) -> bool:
+    if not settings.api_token or not value:
+        return False
+    try:
+        expires_at, signature = value.split(".", 1)
+        if int(expires_at) < int(time.time()):
+            return False
+        return hmac.compare_digest(signature, _session_signature(expires_at))
+    except (ValueError, TypeError):
+        return False
+
+
+def _cookie_is_secure() -> bool:
+    host = (settings.api_host or "").strip().strip("[]").lower()
+    try:
+        return not ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host != "localhost"
 
 
 async def _verify_token(
+    request: Request,
     key_header: Optional[str] = Security(_api_key_header),
-    key_query:  Optional[str] = Security(_api_key_query),
 ) -> None:
-    """Dependency: pass if auth is disabled or token matches."""
+    """Accept a header token or a short-lived, HttpOnly browser session cookie."""
     if not settings.api_token:
-        return   # auth disabled — localhost dev mode (empty string or None)
-    token = key_header or key_query
-    if not token or token != settings.api_token:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid or missing API token. "
-                   "Pass it via X-API-Key header or ?token= query param.",
-        )
+        return
+    if key_header and hmac.compare_digest(key_header, settings.api_token):
+        return
+    if _valid_session(request.cookies.get(SESSION_COOKIE)):
+        return
+    raise HTTPException(status_code=401, detail="Authentication required.")
+
+
+class InjectFrameRequest(BaseModel):
+    """Strict, bounded schema for replay/demo frame injection."""
+    model_config = ConfigDict(extra="forbid")
+
+    id: Optional[int] = Field(default=None, ge=0)
+    ts: Optional[float] = Field(default=None, gt=0)
+    src_ip: Optional[str] = Field(default=None, max_length=45)
+    dst_ip: Optional[str] = Field(default=None, max_length=45)
+    src_port: Optional[int] = Field(default=None, ge=0, le=65535)
+    dst_port: Optional[int] = Field(default=None, ge=0, le=65535)
+    src: Optional[str] = Field(default=None, max_length=64)
+    dst: Optional[str] = Field(default=None, max_length=64)
+    payload_len: int = Field(default=0, ge=0, le=16_777_216)
+    protocol: str = Field(default="TCP", max_length=16)
+    ttl: int = Field(default=64, ge=0, le=255)
+    tcp_flags: int = Field(default=0, ge=0, le=255)
+    app: Optional[str] = Field(default=None, max_length=32)
+    app_protocol: Optional[str] = Field(default=None, max_length=32)
+    direction: Optional[str] = Field(default=None, max_length=16)
+    color: str = Field(default="#4f7cff", max_length=16)
+    anomaly_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    # Fields emitted by NetworkFrame.to_summary() for replay clients.
+    flags: Optional[list[str]] = Field(default=None, max_length=8)
+    method: Optional[str] = Field(default=None, max_length=16)
+    uri: Optional[str] = Field(default=None, max_length=4096)
+    status: Optional[int] = Field(default=None, ge=100, le=599)
+    rpc_method: Optional[str] = Field(default=None, max_length=256)
+    rpc_id: Optional[str | int] = None
+    rpc_error: Optional[bool] = None
+    http_request: Optional[HTTPRequest] = None
+    http_response: Optional[HTTPResponse] = None
+    jsonrpc_request: Optional[JSONRPCRequest] = None
+    jsonrpc_response: Optional[JSONRPCResponse] = None
 
 
 # ── WebSocket connection manager ──────────────────────────────────────────────
@@ -142,9 +209,30 @@ except RuntimeError:
 
 # ── REST endpoints ────────────────────────────────────────────────────────────
 
-@app.get("/", dependencies=[Depends(_verify_token)])
+@app.post("/api/session")
+async def create_browser_session(request: Request, response: Response):
+    """Exchange the API token for a short-lived HttpOnly browser session."""
+    if not settings.api_token:
+        return {"status": "ok", "auth_enabled": False}
+    supplied = request.headers.get("X-API-Key", "")
+    if not supplied or not hmac.compare_digest(supplied, settings.api_token):
+        raise HTTPException(status_code=401, detail="Invalid API token.")
+    expires_at = str(int(time.time()) + SESSION_TTL_SECONDS)
+    response.set_cookie(
+        key=SESSION_COOKIE,
+        value=f"{expires_at}.{_session_signature(expires_at)}",
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        secure=_cookie_is_secure(),
+        samesite="strict",
+        path="/",
+    )
+    return {"status": "ok", "auth_enabled": True, "expires_in": SESSION_TTL_SECONDS}
+
+
+@app.get("/")
 async def root():
-    """Serve the dashboard HTML."""
+    """Serve the dashboard shell; protected data APIs still require authentication."""
     import os
     ui_path = "visualization/web/public/index.html"
     if os.path.isfile(ui_path):
@@ -184,41 +272,88 @@ async def get_frame_detail(frame_id: int):
 
 
 @app.post("/api/inject", dependencies=[Depends(_verify_token)])
-async def inject_frame(frame_data: dict):
-    """
-    Inject a pre-made frame directly into the store.
-    Used for testing/demo playback via replay tool.
-    Accepts both full NetworkFrame dicts and summary format.
-    """
+async def inject_frame(request: Request):
+    """Inject a validated demo/replay frame with a strict schema and body cap."""
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_INJECT_BODY_BYTES:
+                raise HTTPException(status_code=413, detail="Request body too large.")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid request body.")
+    body = await request.body()
+    if len(body) > MAX_INJECT_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Request body too large.")
     try:
-        # Parse the summary format back into a full frame
+        raw_data = json.loads(body)
+        payload = InjectFrameRequest.model_validate(raw_data)
+        frame_data = payload.model_dump(exclude_none=True)
+        src = frame_data.get("src", "0.0.0.0:0")
+        dst = frame_data.get("dst", "0.0.0.0:0")
+        src_ip = frame_data.get("src_ip") or src.rsplit(":", 1)[0]
+        dst_ip = frame_data.get("dst_ip") or dst.rsplit(":", 1)[0]
+        src_port = frame_data.get("src_port")
+        dst_port = frame_data.get("dst_port")
+        if src_port is None:
+            src_port = int(src.rsplit(":", 1)[-1])
+        if dst_port is None:
+            dst_port = int(dst.rsplit(":", 1)[-1])
+        app_protocol = frame_data.get("app_protocol") or frame_data.get("app", "unknown")
         frame = NetworkFrame(
             id=frame_data.get("id", len(store.all())),
             ts=frame_data.get("ts", time.time()),
-            src_ip=frame_data.get("src_ip") or frame_data.get("src", "0.0.0.0").split(":")[0],
-            src_port=frame_data.get("src_port") or int(frame_data.get("src", "0.0.0.0:0").split(":")[1]),
-            dst_ip=frame_data.get("dst_ip") or frame_data.get("dst", "0.0.0.0").split(":")[0],
-            dst_port=frame_data.get("dst_port") or int(frame_data.get("dst", "0.0.0.0:0").split(":")[1]),
+            src_ip=src_ip,
+            src_port=src_port,
+            dst_ip=dst_ip,
+            dst_port=dst_port,
             payload_len=frame_data.get("payload_len", 0),
             protocol=frame_data.get("protocol", "TCP"),
             ttl=frame_data.get("ttl", 64),
             tcp_flags=frame_data.get("tcp_flags", 0),
-            app_protocol=AppProtocol(frame_data.get("app", "unknown")),
+            app_protocol=AppProtocol(app_protocol),
             direction=frame_data.get("direction"),
             color=frame_data.get("color", "#4f7cff"),
             anomaly_score=frame_data.get("anomaly_score", 0.0),
-            http_request=HTTPRequest(**frame_data.get("http_request", {})) if frame_data.get("http_request") else None,
-            http_response=HTTPResponse(**frame_data.get("http_response", {})) if frame_data.get("http_response") else None,
-            jsonrpc_request=JSONRPCRequest(**frame_data.get("jsonrpc_request", {})) if frame_data.get("jsonrpc_request") else None,
-            jsonrpc_response=JSONRPCResponse(**frame_data.get("jsonrpc_response", {})) if frame_data.get("jsonrpc_response") else None,
+            http_request=(
+                HTTPRequest(**frame_data["http_request"])
+                if frame_data.get("http_request")
+                else HTTPRequest(
+                    method=frame_data["method"],
+                    uri=frame_data["uri"],
+                    headers={},
+                ) if frame_data.get("method") and frame_data.get("uri") else None
+            ),
+            http_response=(
+                HTTPResponse(**frame_data["http_response"])
+                if frame_data.get("http_response")
+                else HTTPResponse(
+                    status_code=frame_data["status"],
+                    status_text="Replay",
+                    headers={},
+                ) if frame_data.get("status") else None
+            ),
+            jsonrpc_request=(
+                JSONRPCRequest(**frame_data["jsonrpc_request"])
+                if frame_data.get("jsonrpc_request")
+                else JSONRPCRequest(method=frame_data["rpc_method"], id=frame_data.get("rpc_id"))
+                if frame_data.get("rpc_method") else None
+            ),
+            jsonrpc_response=(
+                JSONRPCResponse(**frame_data["jsonrpc_response"])
+                if frame_data.get("jsonrpc_response")
+                else JSONRPCResponse(
+                    error={"message": "Replay error"} if frame_data["rpc_error"] else None,
+                    id=frame_data.get("rpc_id"),
+                    is_error=frame_data["rpc_error"],
+                ) if frame_data.get("rpc_error") is not None else None
+            ),
         )
         store.add(frame)
         return {"status": "ok", "frame_id": frame.id}
-    except Exception as e:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid frame data: {str(e)}"
-        )
+    except HTTPException:
+        raise
+    except (ValueError, TypeError, ValidationError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="Invalid frame data.")
 
 
 @app.get("/api/stats", dependencies=[Depends(_verify_token)])
@@ -267,14 +402,23 @@ async def start_capture(iface: Optional[str] = None):
 async def websocket_endpoint(websocket: WebSocket):
     """
     Real-time frame stream via WebSocket.
-    Auth: pass token as ?token= query param (browsers cannot set WS headers).
+    Auth: browser session cookie; never put reusable API tokens in WebSocket URLs.
     """
-    # Authenticate via query param when token is enabled (non-empty)
-    if settings.api_token:
-        token = websocket.query_params.get("token")
-        if not token or token != settings.api_token:
-            await websocket.close(code=4001, reason="Unauthorized")
-            return
+    session_cookie = websocket.cookies.get(SESSION_COOKIE)
+    if settings.api_token and not _valid_session(session_cookie):
+        await websocket.close(code=4001, reason="Unauthorized")
+        return
+
+    expiry_task = None
+    if settings.api_token and session_cookie:
+        expires_at = int(session_cookie.split(".", 1)[0])
+        remaining = max(0, expires_at - int(time.time()))
+
+        async def expire_session():
+            await asyncio.sleep(remaining)
+            await websocket.close(code=4001, reason="Session expired")
+
+        expiry_task = asyncio.create_task(expire_session())
 
     await manager.connect(websocket)
 
@@ -291,6 +435,10 @@ async def websocket_endpoint(websocket: WebSocket):
         while True:
             await websocket.receive_text()   # keep-alive; pushes via broadcast
     except WebSocketDisconnect:
+        pass
+    finally:
+        if expiry_task:
+            expiry_task.cancel()
         await manager.disconnect(websocket)
 
 
@@ -338,7 +486,7 @@ INLINE_UI = """<!DOCTYPE html>
   <span style="color:#7a85a8;font-size:11px" id="iface-label"></span>
   <span style="color:#7a85a8;font-size:11px;margin-left:auto" id="auth-label"></span>
 </header>
-<div id="auth-banner">Authentication enabled — pass ?token=YOUR_TOKEN to access the API.</div>
+<div id="auth-banner">Authentication enabled — enter your API token to create a short-lived browser session.</div>
 <div id="stats">
   <div class="stat"><div class="val" id="s-total">0</div><div class="lbl">Total Frames</div></div>
   <div class="stat"><div class="val" id="s-http" style="color:#4f7cff">0</div><div class="lbl">HTTP</div></div>
@@ -364,20 +512,21 @@ INLINE_UI = """<!DOCTYPE html>
 const MAX_ROWS = 500;
 let stats = {total:0, http:0, rpc:0, err:0};
 let frames = {};
-const token = new URLSearchParams(location.search).get('token') || '';
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 }[ch]));
 const safeColor = value => /^#[0-9a-f]{6}$/i.test(value || '') ? value : '#4f7cff';
-const wsUrl = token ? `ws://${location.host}/ws?token=${token}` : `ws://${location.host}/ws`;
-
-const ws = new WebSocket(wsUrl);
+let ws;
+function connectSocket() {
+const wsProtocol = location.protocol === 'https:' ? 'wss' : 'ws';
+const ws = new WebSocket(`${wsProtocol}://${location.host}/ws`);
 ws.onopen  = () => { document.getElementById('status-badge').textContent = '● LIVE'; document.getElementById('status-badge').className='badge live'; };
 ws.onclose = (e) => {
   document.getElementById('status-badge').textContent = e.code === 4001 ? '● AUTH REQUIRED' : '● STOPPED';
   document.getElementById('status-badge').className='badge stopped';
 };
 ws.onmessage = e => { const msg = JSON.parse(e.data); addFrame(msg.data); };
+}
 
 function addFrame(f) {
   frames[f.id] = f;
@@ -422,8 +571,7 @@ function prependRow(f) {
 }
 
 async function showDetail(id) {
-  const url = token ? `/api/frames/${id}?token=${token}` : `/api/frames/${id}`;
-  const resp = await fetch(url);
+  const resp = await fetch(`/api/frames/${id}`);
   if (!resp.ok) return;
   const f    = await resp.json();
   const panel = document.getElementById('detail-content');
@@ -493,14 +641,22 @@ async function showDetail(id) {
 
 function closeDetail() { document.getElementById('detail').classList.remove('open'); }
 
-const statsUrl = token ? `/api/stats?token=${token}` : '/api/stats';
-fetch(statsUrl).then(r => r.ok ? r.json() : null).then(s => {
-  if (!s) return;
-  document.getElementById('iface-label').textContent = 'Interface: ' + (s.interfaces[0] || '—');
-  if (s.auth_enabled) {
-    document.getElementById('auth-label').textContent = '🔒 Auth enabled';
+async function initializeFallback() {
+  let response = await fetch('/api/stats');
+  if (response.status === 401) {
+    const supplied = window.prompt('NetVis3D API token (creates a 10-minute browser session):');
+    if (!supplied) return;
+    const session = await fetch('/api/session', {method: 'POST', headers: {'X-API-Key': supplied}});
+    if (!session.ok) { alert('Invalid API token.'); return; }
+    response = await fetch('/api/stats');
   }
-});
+  if (!response.ok) return;
+  const s = await response.json();
+  document.getElementById('iface-label').textContent = 'Interface: ' + (s.interfaces[0] || '—');
+  if (s.auth_enabled) document.getElementById('auth-label').textContent = '🔒 Session auth';
+  connectSocket();
+}
+initializeFallback();
 </script>
 </body>
 </html>
