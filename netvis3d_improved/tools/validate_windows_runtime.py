@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Windows/Npcap runtime acceptance check for NetVis3D.
+r"""Windows/Npcap runtime acceptance check for NetVis3D.
 
 Run from an elevated PowerShell after installing project requirements:
     .venv\Scripts\python.exe tools\validate_windows_runtime.py
@@ -159,7 +159,7 @@ def main() -> int:
         report["api_pid"] = process.pid
         report["api_port"] = port
 
-        with httpx.Client(timeout=5.0) as client:
+        with httpx.Client(base_url=base_url, timeout=5.0) as client:
             wait_for_server(client, process)
             report["checks"]["dashboard_http"] = "passed"
 
