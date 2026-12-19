@@ -340,11 +340,15 @@ class TestFrameInjection:
         payload = {
             "id": 50, "ts": time.time(), "src": "10.0.0.1:1234",
             "dst": "10.0.0.2:80", "app": "http", "direction": "request",
-            "payload_len": 128,
+            "method": "GET", "uri": "/demo", "payload_len": 128, "flags": ["ACK"],
         }
         response = client.post("/api/inject", json=payload)
         assert response.status_code == 200
         assert response.json() == {"status": "ok", "frame_id": 50}
+        detail = client.get("/api/frames/50")
+        assert detail.status_code == 200
+        assert detail.json()["http_request"]["method"] == "GET"
+        assert detail.json()["http_request"]["uri"] == "/demo"
 
     def test_rejects_unknown_top_level_fields(self, client):
         response = client.post("/api/inject", json={"id": 1, "unexpected": "value"})
