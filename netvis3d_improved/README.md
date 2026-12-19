@@ -447,5 +447,5 @@ For issues or questions:
 
 ---
 
-**Last Updated:** May 26, 2026  
+**Last Updated:** December 19, 2026  
 **Version:** 1.0.0-stable
