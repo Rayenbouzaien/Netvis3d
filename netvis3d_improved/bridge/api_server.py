@@ -108,10 +108,10 @@ class InjectFrameRequest(BaseModel):
     rpc_method: Optional[str] = Field(default=None, max_length=256)
     rpc_id: Optional[str | int] = None
     rpc_error: Optional[bool] = None
-    http_request: Optional[dict] = None
-    http_response: Optional[dict] = None
-    jsonrpc_request: Optional[dict] = None
-    jsonrpc_response: Optional[dict] = None
+    http_request: Optional[HTTPRequest] = None
+    http_response: Optional[HTTPResponse] = None
+    jsonrpc_request: Optional[JSONRPCRequest] = None
+    jsonrpc_response: Optional[JSONRPCResponse] = None
 
 
 # ── WebSocket connection manager ──────────────────────────────────────────────
@@ -314,10 +314,39 @@ async def inject_frame(request: Request):
             direction=frame_data.get("direction"),
             color=frame_data.get("color", "#4f7cff"),
             anomaly_score=frame_data.get("anomaly_score", 0.0),
-            http_request=HTTPRequest(**frame_data["http_request"]) if frame_data.get("http_request") else None,
-            http_response=HTTPResponse(**frame_data["http_response"]) if frame_data.get("http_response") else None,
-            jsonrpc_request=JSONRPCRequest(**frame_data["jsonrpc_request"]) if frame_data.get("jsonrpc_request") else None,
-            jsonrpc_response=JSONRPCResponse(**frame_data["jsonrpc_response"]) if frame_data.get("jsonrpc_response") else None,
+            http_request=(
+                HTTPRequest(**frame_data["http_request"])
+                if frame_data.get("http_request")
+                else HTTPRequest(
+                    method=frame_data["method"],
+                    uri=frame_data["uri"],
+                    headers={},
+                ) if frame_data.get("method") and frame_data.get("uri") else None
+            ),
+            http_response=(
+                HTTPResponse(**frame_data["http_response"])
+                if frame_data.get("http_response")
+                else HTTPResponse(
+                    status_code=frame_data["status"],
+                    status_text="Replay",
+                    headers={},
+                ) if frame_data.get("status") else None
+            ),
+            jsonrpc_request=(
+                JSONRPCRequest(**frame_data["jsonrpc_request"])
+                if frame_data.get("jsonrpc_request")
+                else JSONRPCRequest(method=frame_data["rpc_method"], id=frame_data.get("rpc_id"))
+                if frame_data.get("rpc_method") else None
+            ),
+            jsonrpc_response=(
+                JSONRPCResponse(**frame_data["jsonrpc_response"])
+                if frame_data.get("jsonrpc_response")
+                else JSONRPCResponse(
+                    error={"message": "Replay error"} if frame_data["rpc_error"] else None,
+                    id=frame_data.get("rpc_id"),
+                    is_error=frame_data["rpc_error"],
+                ) if frame_data.get("rpc_error") is not None else None
+            ),
         )
         store.add(frame)
         return {"status": "ok", "frame_id": frame.id}
