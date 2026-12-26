@@ -2,16 +2,16 @@
 
 A powerful, real-time network packet analysis and visualization platform with an interactive 3D dashboard, protocol dissection engine, and JSON-RPC support.
 
-![Status](https://img.shields.io/badge/status-stable-brightgreen)
-![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![License](https://img.shields.io/badge/license-not%20declared-lightgrey)
+![Status](https://img.shields.io/badge/status-active%20development-blue)
+![Python](https://img.shields.io/badge/python-3.11%E2%80%933.14-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
 
 ## 🎯 Features
 
 - **Real-Time Packet Capture**: Raw TCP packet sniffing with Scapy and Npcap
-- **Advanced Dissection**: Automatic protocol parsing for HTTP, JSON-RPC, and custom protocols
+- **Protocol Dissection**: Parsing for supported HTTP messages and JSON-RPC payloads
 - **Interactive 3D Dashboard**: WebGL-based network visualization with live frame streaming
-- **TCP Stream Reassembly**: Intelligent PDU extraction from fragmented TCP segments
+- **TCP Payload Buffering**: Reassembles observed TCP payload chunks for supported application-message parsing
 - **Demo Mode**: Built-in replay tool with 13 pre-recorded HTTP/JSON-RPC exchanges
 - **RESTful API**: REST interface with header authentication and short-lived browser sessions
 - **WebSocket Support**: Real-time frame streaming to connected clients
@@ -77,7 +77,7 @@ You should see:
 ```bash
 .venv/Scripts/python.exe -m tools.replay --url http://localhost:8000
 ```
-- Injects 13 pre-recorded HTTP/JSON-RPC exchanges
+- Injects the bundled HTTP/JSON-RPC demo scenarios
 - Useful for testing without live traffic
 
 ## 📚 API Reference
@@ -96,7 +96,7 @@ Retrieve captured network frames.
 
 **Example:**
 ```bash
-curl http://localhost:8000/api/frames?app_protocol=http&limit=50
+curl -H "X-API-Key: your-secret-token-here" http://localhost:8000/api/frames?app_protocol=http&limit=50
 ```
 
 **Response:**
@@ -122,7 +122,7 @@ curl http://localhost:8000/api/frames?app_protocol=http&limit=50
 Get detailed information about a specific frame.
 
 ```bash
-curl http://localhost:8000/api/frames/1
+curl -H "X-API-Key: your-secret-token-here" http://localhost:8000/api/frames/1
 ```
 
 #### `GET /api/stats`
@@ -325,6 +325,18 @@ Evidence is written to:
 - `logs/windows-runtime-validation-server.log` — API, sniffer startup, and shutdown output.
 
 A successful run must report `"status": "passed"` and pass all checks, including `single_managed_sniffer_start`, `demo_replay_to_rest`, and `graceful_api_and_capture_shutdown`. Attach both evidence files to Netvis3d issue #2 (redact any sensitive interface or environment information before publishing). The repository audit remains open until this target-host evidence is reviewed.
+
+## Scope and limitations
+
+NetVis3D is a focused traffic-inspection prototype, not a full TCP/IP analyzer or an intrusion-detection system.
+
+- The application dissectors currently target supported HTTP and JSON/JSON-RPC payloads. HTTPS/TLS application content remains encrypted and is not decrypted by this project.
+- The TCP reassembler buffers payload chunks in the order Scapy delivers them. It does **not** implement TCP sequence-number tracking, retransmission de-duplication, or out-of-order segment reconstruction. Loss, duplication, or reordering can therefore produce incomplete or incorrectly combined application messages.
+- HTTP message-boundary handling is heuristic. Chunked transfer encoding, close-delimited responses, unusual framing, and protocol edge cases require additional validation before treating parsed output as authoritative.
+- The default capture filter is limited to selected TCP ports. Change `CAPTURE_FILTER` deliberately when testing other services.
+- Parsed payloads may contain sensitive data. This tool does not provide payload redaction or production-grade data-loss prevention.
+
+Treat the dashboard as an aid for controlled lab analysis. Do not use its output as forensic evidence or as the sole basis for security decisions without independent packet-level verification.
 
 ## 🐛 Troubleshooting
 
