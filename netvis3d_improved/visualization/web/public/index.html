@@ -443,7 +443,8 @@ function prependRow(f){
 
 function rebuildTable(){
   const tbody=document.getElementById('tbody');tbody.innerHTML='';
-  allRows.filter(id=>frameCache[id]&&rowPassesFilter(frameCache[id])).forEach(id=>{
+  const visibleRows=allRows.filter(id=>frameCache[id]&&rowPassesFilter(frameCache[id]));
+  visibleRows.forEach(id=>{
     const f=frameCache[id];const tr=document.createElement('tr');tr.dataset.id=f.id;
     const ts=new Date(f.ts*1000).toLocaleTimeString('en-GB',{hour12:false,fractionalSecondDigits:2});
     const app=(f.app||'tcp').toUpperCase();const bc={HTTP:'badge-http',JSON_RPC:'badge-rpc',REST:'badge-rest',TCP:'badge-tcp'}[app]||'badge-tcp';
@@ -454,7 +455,14 @@ function rebuildTable(){
     const dir=f.direction==='request'?'<span class="dir-req">↑ REQ</span>':'<span class="dir-res">↓ RES</span>';
     tr.innerHTML=`<td class="col-id cell-id">${f.id}</td><td class="col-time cell-time">${ts}</td><td class="col-proto"><span class="proto-badge ${bc}">${app}</span></td><td class="col-dir">${dir}</td><td class="col-src">${e(f.src_ip||'')}</td><td class="col-dst">${e(f.dst_ip||'')}</td><td class="col-det">${det||'—'}</td><td class="col-len cell-len">${f.payload_len||0}</td>`;
     tr.onclick=()=>showDetail(f.id,tr);tbody.appendChild(tr)
-  });updateStatusBar()
+  });
+  const table=document.getElementById('frame-table'),empty=document.getElementById('empty');
+  if(visibleRows.length){table.style.display='';empty.style.display='none'}
+  else{
+    table.style.display='none';empty.style.display='';
+    empty.querySelector('.msg').textContent=allRows.length?'No frames match current filters':'Waiting for packets…'
+  }
+  updateStatusBar()
 }
 
 function updateHeaderStats(){document.getElementById('h-total').textContent=stats.total}
