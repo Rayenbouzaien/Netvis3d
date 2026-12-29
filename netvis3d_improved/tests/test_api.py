@@ -474,3 +474,26 @@ class TestOfflinePcapPipeline:
         assert frames[0].http_request.method == "GET"
         assert frames[0].http_request.uri == "/offline"
         assert frames[0].id == 1
+
+
+    def test_rejects_capture_over_upload_limit(self, client, monkeypatch):
+        from bridge import api_server
+        monkeypatch.setattr(api_server, "MAX_PCAP_UPLOAD_BYTES", 4)
+        response = client.post(
+            "/api/capture/import",
+            files={"file": ("capture.pcap", b"12345", "application/octet-stream")},
+        )
+        assert response.status_code == 413
+
+    def test_malformed_capture_returns_client_error(self, client, monkeypatch):
+        from bridge import api_server
+
+        def fail_parse(path, target_store):
+            raise ValueError("invalid pcap")
+
+        monkeypatch.setattr(api_server, "_process_pcap_file", fail_parse)
+        response = client.post(
+            "/api/capture/import",
+            files={"file": ("capture.pcap", b"not-a-pcap", "application/octet-stream")},
+        )
+        assert response.status_code == 400
