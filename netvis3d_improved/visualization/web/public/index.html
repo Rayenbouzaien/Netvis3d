@@ -371,7 +371,8 @@ function handleIncomingFrame(frame){
   if(!viewPaused){addFrame(frame);return}
   pausedFrames.push(frame);
   if(pausedFrames.length>MAX_PAUSED_FRAMES)pausedFrames.shift();
-  document.getElementById('btn-pause').textContent=`▶ Resume View (${pausedFrames.length})`
+  document.getElementById('btn-pause').textContent=`▶ Resume View (${pausedFrames.length})`;
+  updateStatusBar()
 }
 
 function setStatus(text,live){
@@ -401,12 +402,15 @@ initializeNetworkGraph();
 initializeDashboard();
 
 function addFrame(f){
-  frameCache[f.id]=f;rateCount++;stats.total++;
+  frameCache[f.id]=f;allRows.unshift(f.id);rateCount++;stats.total++;
+  if(allRows.length>MAX_ROWS){
+    const old=allRows.pop();delete frameCache[old];
+    document.querySelector(`#tbody tr[data-id="${old}"]`)?.remove()
+  }
   const p=f.app||'tcp';
   if(p==='http')stats.http++;else if(p==='json_rpc')stats.rpc++;else if(p==='rest')stats.rest++;else stats.tcp++;
   updateHeaderStats();updateProtoBars();updateNetworkGraph(f);
-  if(!rowPassesFilter(f))return;
-  prependRow(f)
+  if(rowPassesFilter(f))prependRow(f);else updateStatusBar()
 }
 
 function rowPassesFilter(f){
@@ -433,8 +437,7 @@ function prependRow(f){
   const dir=f.direction==='request'?'<span class="dir-req">↑ REQ</span>':f.direction==='response'?'<span class="dir-res">↓ RES</span>':'<span style="color:var(--text2)">—</span>';
   const tr=document.createElement('tr');tr.dataset.id=f.id;
   tr.innerHTML=`<td class="col-id cell-id">${f.id}</td><td class="col-time cell-time">${ts}</td><td class="col-proto"><span class="proto-badge ${bc}">${app}</span></td><td class="col-dir">${dir}</td><td class="col-src">${e(f.src_ip||'')}</td><td class="col-dst">${e(f.dst_ip||'')}</td><td class="col-det">${det||'<span class="cell-det">—</span>'}</td><td class="col-len cell-len">${f.payload_len||0}</td>`;
-  tr.onclick=()=>showDetail(f.id,tr);tbody.prepend(tr);allRows.unshift(f.id);
-  if(allRows.length>MAX_ROWS){const old=allRows.pop();tbody.lastElementChild?.remove();delete frameCache[old]}
+  tr.onclick=()=>showDetail(f.id,tr);tbody.prepend(tr);
   updateStatusBar()
 }
 
@@ -510,9 +513,11 @@ function redactJson(value){
 function buildCurlCommand(frame){
   const request=frame.http_request;
   if(!request)return null;
-  const host=request.host||frame.dst_ip;
+  const fallbackHost=frame.dst_ip.includes(':')?`[${frame.dst_ip}]`:frame.dst_ip;
+  const host=request.host||(frame.dst_port&&frame.dst_port!==80?`${fallbackHost}:${frame.dst_port}`:fallbackHost);
   const uri=request.uri||'/';
-  const url=/^https?:\\/\\//i.test(uri)?uri:`http://${host}${uri.startsWith('/')?'':'/'}${uri}`;
+  const isAbsolute=uri.startsWith('http://')||uri.startsWith('https://');
+  const url=isAbsolute?uri:`http://${host}${uri.startsWith('/')?'':'/'}${uri}`;
   const parts=[`curl -X ${shellQuote(request.method||'GET')}`,shellQuote(url)];
   const headers=request.headers||{};
   for(const [name,value] of Object.entries(headers)){
@@ -575,7 +580,7 @@ document.getElementById('btn-pause').onclick=()=>{
   updateStatusBar()
 };
 document.getElementById('btn-clear').onclick=()=>{
-  frameCache={};allRows=[];stats={total:0,http:0,rpc:0,rest:0,tcp:0};
+  frameCache={};allRows=[];pausedFrames=[];stats={total:0,http:0,rpc:0,rest:0,tcp:0};
   graphNodes.clear();graphLinks=[];if(graph3d)graph3d.graphData({nodes:[],links:[]});
   document.getElementById('tbody').innerHTML='';document.getElementById('frame-table').style.display='none';
   document.getElementById('empty').style.display='';updateHeaderStats();updateProtoBars();updateStatusBar();toast('Frames cleared')
