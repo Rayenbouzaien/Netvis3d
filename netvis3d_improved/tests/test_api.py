@@ -443,3 +443,34 @@ class TestPcapImport:
             files={"file": ("capture.pcap", b"pcap-data", "application/octet-stream")},
         )
         assert response.status_code == 401
+
+
+
+class TestOfflinePcapPipeline:
+    def test_reassembles_http_split_across_pcap_packets(self, tmp_path):
+        from scapy.all import IP, TCP, Raw, wrpcap
+        from capture.sniffer import FrameStore
+        from bridge.api_server import _process_pcap_file
+
+        payload = b"GET /offline HTTP/1.1\\r\\nHost: pcap.example\\r\\n\\r\\n"
+        split = 19
+        first = IP(src="192.0.2.10", dst="192.0.2.20") / TCP(
+            sport=49152, dport=80, flags="PA", seq=100
+        ) / Raw(load=payload[:split])
+        second = IP(src="192.0.2.10", dst="192.0.2.20") / TCP(
+            sport=49152, dport=80, flags="PA", seq=100 + split
+        ) / Raw(load=payload[split:])
+        capture_path = tmp_path / "split-http.pcap"
+        wrpcap(str(capture_path), [first, second])
+
+        target = FrameStore()
+        result = _process_pcap_file(str(capture_path), target)
+
+        assert result["packets_read"] == 2
+        assert result["frames_parsed"] == 1
+        assert result["truncated"] is False
+        frames = target.all()
+        assert len(frames) == 1
+        assert frames[0].http_request.method == "GET"
+        assert frames[0].http_request.uri == "/offline"
+        assert frames[0].id == 1
