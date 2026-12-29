@@ -109,6 +109,7 @@ class FrameStore:
         self._stats:     _FrameStats                                       = _FrameStats()
         self._pending_requests: dict[tuple, deque[NetworkFrame]] = {}
         self._max_pending_per_flow = 64
+        self._max_pending_flows = 4096
         self._transaction_ttl_seconds = 120.0
 
     # ── Event loop integration ────────────────────────────────────────────
@@ -144,8 +145,12 @@ class FrameStore:
 
         key = self._flow_key(frame)
         if is_request:
+            if key not in self._pending_requests and len(self._pending_requests) >= self._max_pending_flows:
+                oldest_key = next(iter(self._pending_requests))
+                expired_queue = self._pending_requests.pop(oldest_key)
+                for expired in expired_queue:
+                    expired.transaction_state = "unmatched"
             queue = self._pending_requests.setdefault(key, deque())
-            cutoff = frame.ts - self._transaction_ttl_seconds
             while queue and (frame.ts - queue[0].ts) > self._transaction_ttl_seconds:
                 expired = queue.popleft()
                 expired.transaction_state = "unmatched"
@@ -159,6 +164,13 @@ class FrameStore:
         reverse_key = (frame.dst_ip, frame.dst_port, frame.src_ip, frame.src_port, frame.app_protocol)
         queue = self._pending_requests.get(reverse_key)
         if not queue:
+            frame.transaction_state = "unmatched"
+            return
+        while queue and (frame.ts - queue[0].ts) > self._transaction_ttl_seconds:
+            expired = queue.popleft()
+            expired.transaction_state = "unmatched"
+        if not queue:
+            self._pending_requests.pop(reverse_key, None)
             frame.transaction_state = "unmatched"
             return
 
