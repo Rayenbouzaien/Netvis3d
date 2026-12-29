@@ -525,38 +525,40 @@ function rowPassesFilter(f){
   return true
 }
 
-function prependRow(f){
-  const tbody=document.getElementById('tbody'),table=document.getElementById('frame-table'),empty=document.getElementById('empty');
-  if(table.style.display==='none'){table.style.display='';empty.style.display='none'}
+function createFrameRow(f){
   const ts=new Date(f.ts*1000).toLocaleTimeString('en-GB',{hour12:false,fractionalSecondDigits:2});
   const app=(f.app||'tcp').toUpperCase();
   const bc={HTTP:'badge-http',JSON_RPC:'badge-rpc',REST:'badge-rest',TCP:'badge-tcp'}[app]||'badge-tcp';
   let det='';
-  if(f.method&&f.uri){const u=f.uri.length>50?f.uri.slice(0,50)+'…':f.uri;det=`<span style="color:var(--cyan)">${e(f.method)}</span> <span class="cell-det">${e(u)}</span>`}
-  else if(f.status){const sc=f.status>=500?'s5':f.status>=400?'s4':f.status>=200?'s2':'';det=`<span class="${sc}">${f.status}${f.status_text?' '+e(f.status_text):''}</span>`}
-  else if(f.rpc_method){det=`<span style="color:var(--violet)">rpc</span><span class="cell-det">:${e(f.rpc_method)}</span>`}
-  const dir=f.direction==='request'?'<span class="dir-req">↑ REQ</span>':f.direction==='response'?'<span class="dir-res">↓ RES</span>':'<span style="color:var(--text2)">—</span>';
+  if(f.method&&f.uri){
+    const uri=f.uri.length>50?f.uri.slice(0,50)+'…':f.uri;
+    det=`<span style="color:var(--cyan)">${e(f.method)}</span> <span class="cell-det">${e(uri)}</span>`
+  }else if(f.status){
+    const sc=f.status>=500?'s5':f.status>=400?'s4':f.status>=200?'s2':'';
+    det=`<span class="${sc}">${f.status}${f.status_text?' '+e(f.status_text):''}</span>`
+  }else if(f.rpc_method){
+    det=`<span style="color:var(--violet)">rpc</span><span class="cell-det">:${e(f.rpc_method)}</span>`
+  }
+  const direction=f.direction==='request'
+    ?'<span class="dir-req">↑ REQ</span>'
+    :f.direction==='response'?'<span class="dir-res">↓ RES</span>':'<span style="color:var(--text2)">—</span>';
   const tr=document.createElement('tr');tr.dataset.id=f.id;
-  tr.innerHTML=`<td class="col-id cell-id">${f.id}</td><td class="col-time cell-time">${ts}</td><td class="col-proto"><span class="proto-badge ${bc}">${app}</span></td><td class="col-dir">${dir}</td><td class="col-src">${e(f.src_ip||'')}</td><td class="col-dst">${e(f.dst_ip||'')}</td><td class="col-det">${det||'<span class="cell-det">—</span>'}</td><td class="col-len cell-len">${f.payload_len||0}</td>`;
-  tr.onclick=()=>showDetail(f.id,tr);tbody.prepend(tr);
+  tr.innerHTML=`<td class="col-id cell-id">${f.id}</td><td class="col-time cell-time">${ts}</td><td class="col-proto"><span class="proto-badge ${bc}">${app}</span></td><td class="col-dir">${direction}</td><td class="col-src">${e(f.src_ip||'')}</td><td class="col-dst">${e(f.dst_ip||'')}</td><td class="col-det">${det||'<span class="cell-det">—</span>'}</td><td class="col-len cell-len">${f.payload_len||0}</td>`;
+  tr.onclick=()=>showDetail(f.id,tr);
+  return tr
+}
+
+function prependRow(f){
+  const tbody=document.getElementById('tbody'),table=document.getElementById('frame-table'),empty=document.getElementById('empty');
+  if(table.style.display==='none'){table.style.display='';empty.style.display='none'}
+  tbody.prepend(createFrameRow(f));
   updateStatusBar()
 }
 
 function rebuildTable(){
   const tbody=document.getElementById('tbody');tbody.innerHTML='';
   const visibleRows=allRows.filter(id=>frameCache[id]&&rowPassesFilter(frameCache[id]));
-  visibleRows.forEach(id=>{
-    const f=frameCache[id];const tr=document.createElement('tr');tr.dataset.id=f.id;
-    const ts=new Date(f.ts*1000).toLocaleTimeString('en-GB',{hour12:false,fractionalSecondDigits:2});
-    const app=(f.app||'tcp').toUpperCase();const bc={HTTP:'badge-http',JSON_RPC:'badge-rpc',REST:'badge-rest',TCP:'badge-tcp'}[app]||'badge-tcp';
-    let det='';
-    if(f.method&&f.uri)det=`<span style="color:var(--cyan)">${e(f.method)}</span> <span class="cell-det">${e(f.uri)}</span>`;
-    else if(f.status){const sc=f.status>=500?'s5':f.status>=400?'s4':'s2';det=`<span class="${sc}">${f.status}</span>`}
-    else if(f.rpc_method)det=`<span style="color:var(--violet)">rpc:${e(f.rpc_method)}</span>`;
-    const dir=f.direction==='request'?'<span class="dir-req">↑ REQ</span>':'<span class="dir-res">↓ RES</span>';
-    tr.innerHTML=`<td class="col-id cell-id">${f.id}</td><td class="col-time cell-time">${ts}</td><td class="col-proto"><span class="proto-badge ${bc}">${app}</span></td><td class="col-dir">${dir}</td><td class="col-src">${e(f.src_ip||'')}</td><td class="col-dst">${e(f.dst_ip||'')}</td><td class="col-det">${det||'—'}</td><td class="col-len cell-len">${f.payload_len||0}</td>`;
-    tr.onclick=()=>showDetail(f.id,tr);tbody.appendChild(tr)
-  });
+  visibleRows.forEach(id=>tbody.appendChild(createFrameRow(frameCache[id])));
   const table=document.getElementById('frame-table'),empty=document.getElementById('empty');
   if(visibleRows.length){table.style.display='';empty.style.display='none'}
   else{

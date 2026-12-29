@@ -88,3 +88,15 @@ def test_dashboard_renews_sessions_before_websocket_expiry():
     assert "'/api/session/renew'" in html
     assert "ws.close(4000,'Session renewed')" in html
     assert "if(frameCache[f.id])return" in html
+
+
+
+def test_dashboard_uses_one_shared_frame_row_renderer():
+    html = DASHBOARD.read_text(encoding="utf-8")
+    assert html.count("function createFrameRow(f)") == 1
+    prepend = html.split("function prependRow(f){", 1)[1].split("function rebuildTable", 1)[0]
+    rebuild = html.split("function rebuildTable(){", 1)[1].split("function updateHeaderStats", 1)[0]
+    assert "createFrameRow(f)" in prepend
+    assert "createFrameRow(frameCache[id])" in rebuild
+    assert "tr.innerHTML" not in prepend
+    assert "tr.innerHTML" not in rebuild

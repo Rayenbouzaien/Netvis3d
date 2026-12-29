@@ -233,15 +233,17 @@ app.add_middleware(
     allow_headers     = ["X-API-Key", "Content-Type"],
 )
 
-# Serve the web UI from visualization/web/public
+# Resolve the dashboard relative to this module, not the process working directory.
+DASHBOARD_FILE = Path(__file__).resolve().parents[1] / "visualization" / "web" / "public" / "index.html"
+
 try:
     app.mount(
         "/static",
-        StaticFiles(directory="visualization/web/public"),
+        StaticFiles(directory=str(DASHBOARD_FILE.parent)),
         name="static",
     )
 except RuntimeError:
-    pass   # directory doesn't exist yet — inline UI serves instead
+    pass   # dashboard bundle may be absent; root returns an actionable 503 page
 
 
 # ── REST endpoints ────────────────────────────────────────────────────────────
@@ -291,11 +293,19 @@ async def renew_browser_session(request: Request, response: Response):
 @app.get("/")
 async def root():
     """Serve the dashboard shell; protected data APIs still require authentication."""
-    import os
-    ui_path = "visualization/web/public/index.html"
-    if os.path.isfile(ui_path):
-        return FileResponse(ui_path)
-    return HTMLResponse(INLINE_UI)
+    if DASHBOARD_FILE.is_file():
+        return FileResponse(str(DASHBOARD_FILE))
+    return HTMLResponse(
+        "<!doctype html><html lang='en'><meta charset='utf-8'>"
+        "<title>NetVis3D dashboard unavailable</title>"
+        "<body style='font:16px system-ui;max-width:42rem;margin:4rem auto;padding:0 1rem'>"
+        "<h1>Dashboard assets are missing</h1>"
+        "<p>Restore <code>visualization/web/public/index.html</code> from the project "
+        "distribution to load the dashboard. The API server is still available.</p>"
+        "<p><a href='/docs'>Open API documentation</a></p>"
+        "</body></html>",
+        status_code=503,
+    )
 
 
 @app.get("/api/frames", dependencies=[Depends(_verify_token)])
@@ -568,220 +578,4 @@ async def websocket_endpoint(websocket: WebSocket):
 
 # ── Inline fallback UI ────────────────────────────────────────────────────────
 
-INLINE_UI = """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NetVis3D — Live Capture</title>
-<style>
-  *{box-sizing:border-box;margin:0;padding:0}
-  body{background:#0b0d12;color:#c8d0e8;font-family:'JetBrains Mono',monospace;font-size:13px}
-  header{padding:16px 24px;border-bottom:1px solid #1f2540;display:flex;align-items:center;gap:16px}
-  h1{font-size:18px;color:#4f7cff;font-weight:700}
-  .badge{padding:3px 10px;border-radius:4px;font-size:11px;font-weight:600}
-  .live{background:rgba(0,212,170,.15);color:#00d4aa}
-  .stopped{background:rgba(255,107,107,.15);color:#ff6b6b}
-  #stats{display:flex;gap:16px;padding:12px 24px;border-bottom:1px solid #1f2540;flex-wrap:wrap}
-  .stat{background:#111420;border:1px solid #1f2540;border-radius:8px;padding:10px 16px}
-  .stat .val{font-size:22px;font-weight:700;color:#fff}
-  .stat .lbl{font-size:10px;color:#7a85a8;margin-top:2px;text-transform:uppercase;letter-spacing:1px}
-  #frames{overflow-y:auto;height:calc(100vh - 140px)}
-  table{width:100%;border-collapse:collapse}
-  th{text-align:left;padding:8px 12px;background:#111420;color:#7a85a8;font-size:10px;letter-spacing:1px;text-transform:uppercase;position:sticky;top:0;z-index:1}
-  td{padding:7px 12px;border-bottom:1px solid #1a1e2e;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px}
-  tr:hover td{background:#111420;cursor:pointer}
-  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
-  #detail{position:fixed;right:0;top:0;bottom:0;width:420px;background:#0f1119;border-left:1px solid #1f2540;padding:20px;overflow-y:auto;transform:translateX(100%);transition:transform .2s;z-index:10}
-  #detail.open{transform:translateX(0)}
-  #detail h2{font-size:14px;margin-bottom:16px;color:#4f7cff}
-  .kv{display:flex;gap:8px;margin-bottom:8px;align-items:flex-start}
-  .kv .k{min-width:120px;color:#7a85a8;font-size:11px;padding-top:1px}
-  .kv .v{color:#c8d0e8;font-size:12px;word-break:break-all}
-  pre.json{background:#070810;border:1px solid #1f2540;border-radius:6px;padding:12px;font-size:11px;line-height:1.6;overflow-x:auto;white-space:pre-wrap}
-  #close{float:right;background:none;border:none;color:#7a85a8;cursor:pointer;font-size:18px;line-height:1}
-  #auth-banner{display:none;background:rgba(255,180,50,.1);border:1px solid rgba(255,180,50,.3);border-radius:6px;padding:8px 16px;margin:8px 24px;font-size:12px;color:#ffb432}
-</style>
-</head>
-<body>
-<header>
-  <h1>NetVis3D</h1>
-  <span class="badge live" id="status-badge">● CONNECTING</span>
-  <span style="color:#7a85a8;font-size:11px" id="iface-label"></span>
-  <span style="color:#7a85a8;font-size:11px;margin-left:auto" id="auth-label"></span>
-</header>
-<div id="auth-banner">Authentication enabled — enter your API token to create a short-lived browser session.</div>
-<div id="stats">
-  <div class="stat"><div class="val" id="s-total">0</div><div class="lbl">Total Frames</div></div>
-  <div class="stat"><div class="val" id="s-http" style="color:#4f7cff">0</div><div class="lbl">HTTP</div></div>
-  <div class="stat"><div class="val" id="s-rpc" style="color:#c97bff">0</div><div class="lbl">JSON-RPC</div></div>
-  <div class="stat"><div class="val" id="s-err" style="color:#ff6b6b">0</div><div class="lbl">Errors</div></div>
-</div>
-<div id="frames">
-  <table>
-    <thead><tr>
-      <th>#</th><th>Time</th><th>Protocol</th><th>Direction</th>
-      <th>Source</th><th>Destination</th><th>Details</th>
-    </tr></thead>
-    <tbody id="tbody"></tbody>
-  </table>
-</div>
-<div id="detail">
-  <button id="close" onclick="closeDetail()">&#x2715;</button>
-  <h2>Frame Detail</h2>
-  <div id="detail-content"></div>
-</div>
 
-<script>
-const MAX_ROWS = 500;
-let stats = {total:0, http:0, rpc:0, err:0};
-let frames = {};
-const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-}[ch]));
-const safeColor = value => /^#[0-9a-f]{6}$/i.test(value || '') ? value : '#4f7cff';
-let ws;
-function connectSocket() {
-const wsProtocol = location.protocol === 'https:' ? 'wss' : 'ws';
-const ws = new WebSocket(`${wsProtocol}://${location.host}/ws`);
-ws.onopen  = () => { document.getElementById('status-badge').textContent = '● LIVE'; document.getElementById('status-badge').className='badge live'; };
-ws.onclose = (e) => {
-  document.getElementById('status-badge').textContent = e.code === 4001 ? '● AUTH REQUIRED' : '● STOPPED';
-  document.getElementById('status-badge').className='badge stopped';
-};
-ws.onmessage = e => { const msg = JSON.parse(e.data); addFrame(msg.data); };
-}
-
-function addFrame(f) {
-  frames[f.id] = f;
-  stats.total++;
-  if (f.app === 'http') stats.http++;
-  if (f.app === 'json_rpc') stats.rpc++;
-  if (f.status >= 400 || f.rpc_error) stats.err++;
-  updateStats();
-  prependRow(f);
-}
-
-function updateStats() {
-  document.getElementById('s-total').textContent = stats.total;
-  document.getElementById('s-http').textContent  = stats.http;
-  document.getElementById('s-rpc').textContent   = stats.rpc;
-  document.getElementById('s-err').textContent   = stats.err;
-}
-
-function prependRow(f) {
-  const tbody = document.getElementById('tbody');
-  const ts    = new Date(f.ts * 1000).toLocaleTimeString('en-GB', {hour12:false, fractionalSecondDigits:3});
-  const app   = f.app || 'unknown';
-  const detail = f.method    ? `${f.method} ${f.uri || ''}`
-               : f.status    ? `${f.status}`
-               : f.rpc_method ? `rpc: ${f.rpc_method}`
-               : '';
-  const color = safeColor(f.color);
-  const tr = document.createElement('tr');
-  tr.setAttribute('data-id', f.id);
-  tr.innerHTML = `
-    <td style="color:#7a85a8">#${escapeHTML(f.id)}</td>
-    <td style="color:#7a85a8">${escapeHTML(ts)}</td>
-    <td><span class="dot" style="background:${color}"></span>${escapeHTML(app.toUpperCase())}</td>
-    <td style="color:${f.direction === 'request' ? '#00d4aa' : '#4f7cff'}">${escapeHTML(f.direction || '')}</td>
-    <td>${escapeHTML(f.src || '')}</td>
-    <td>${escapeHTML(f.dst || '')}</td>
-    <td style="color:#7a85a8">${escapeHTML(detail)}</td>`;
-  tr.onclick = () => showDetail(f.id);
-  tbody.prepend(tr);
-  const rows = tbody.querySelectorAll('tr');
-  if (rows.length > MAX_ROWS) rows[rows.length-1].remove();
-}
-
-async function showDetail(id) {
-  const resp = await fetch(`/api/frames/${id}`);
-  if (!resp.ok) return;
-  const f    = await resp.json();
-  const panel = document.getElementById('detail-content');
-  panel.innerHTML = '';
-  const kv = (k, v, color) => {
-    if (v === null || v === undefined) return;
-    const d = document.createElement('div');
-    d.className = 'kv';
-    d.innerHTML = `<span class="k">${escapeHTML(k)}</span><span class="v" style="color:${safeColor(color)}">${escapeHTML(v)}</span>`;
-    panel.appendChild(d);
-  };
-  kv('ID', f.id); kv('Time', new Date(f.ts*1000).toISOString());
-  kv('Protocol', f.app_protocol, f.color||'#4f7cff'); kv('Direction', f.direction);
-  kv('Source', `${f.src_ip}:${f.src_port}`); kv('Destination', `${f.dst_ip}:${f.dst_port}`);
-  kv('TTL', f.ttl); kv('Flags', f.tcp_flags); kv('Payload', `${f.payload_len} bytes`);
-  if (f.http_request) {
-    panel.innerHTML += '<hr style="border-color:#1f2540;margin:12px 0">';
-    kv('HTTP Method', f.http_request.method, '#4f7cff');
-    kv('URI', f.http_request.uri); kv('Host', f.http_request.host);
-    kv('Content-Type', f.http_request.content_type);
-    if (f.http_request.body_json) {
-      const pre = document.createElement('pre'); pre.className='json';
-      pre.textContent = JSON.stringify(f.http_request.body_json, null, 2);
-      panel.appendChild(pre);
-    }
-  }
-  if (f.http_response) {
-    panel.innerHTML += '<hr style="border-color:#1f2540;margin:12px 0">';
-    kv('HTTP Status', `${f.http_response.status_code} ${f.http_response.status_text}`,
-       f.http_response.status_code >= 400 ? '#ff6b6b' : '#00d4aa');
-    kv('Content-Type', f.http_response.content_type);
-    kv('Content-Length', f.http_response.content_length);
-    if (f.http_response.body_json) {
-      const pre = document.createElement('pre'); pre.className='json';
-      pre.textContent = JSON.stringify(f.http_response.body_json, null, 2);
-      panel.appendChild(pre);
-    }
-  }
-  if (f.jsonrpc_request) {
-    panel.innerHTML += '<hr style="border-color:#1f2540;margin:12px 0">';
-    kv('RPC Method', f.jsonrpc_request.method, '#c97bff');
-    kv('RPC Version', f.jsonrpc_request.version);
-    kv('RPC ID', f.jsonrpc_request.id);
-    if (f.jsonrpc_request.params !== null) {
-      const pre = document.createElement('pre'); pre.className='json';
-      pre.textContent = JSON.stringify(f.jsonrpc_request.params, null, 2);
-      panel.appendChild(pre);
-    }
-  }
-  if (f.jsonrpc_response) {
-    panel.innerHTML += '<hr style="border-color:#1f2540;margin:12px 0">';
-    kv('RPC Status', f.jsonrpc_response.is_error ? 'ERROR' : 'OK',
-       f.jsonrpc_response.is_error ? '#ff6b6b' : '#00d4aa');
-    kv('RPC ID', f.jsonrpc_response.id);
-    if (f.jsonrpc_response.error) {
-      const pre = document.createElement('pre'); pre.className='json';
-      pre.textContent = JSON.stringify(f.jsonrpc_response.error, null, 2);
-      panel.appendChild(pre);
-    } else if (f.jsonrpc_response.result !== null) {
-      const pre = document.createElement('pre'); pre.className='json';
-      pre.textContent = JSON.stringify(f.jsonrpc_response.result, null, 2);
-      panel.appendChild(pre);
-    }
-  }
-  document.getElementById('detail').classList.add('open');
-}
-
-function closeDetail() { document.getElementById('detail').classList.remove('open'); }
-
-async function initializeFallback() {
-  let response = await fetch('/api/stats');
-  if (response.status === 401) {
-    const supplied = window.prompt('NetVis3D API token (creates a 10-minute browser session):');
-    if (!supplied) return;
-    const session = await fetch('/api/session', {method: 'POST', headers: {'X-API-Key': supplied}});
-    if (!session.ok) { alert('Invalid API token.'); return; }
-    response = await fetch('/api/stats');
-  }
-  if (!response.ok) return;
-  const s = await response.json();
-  document.getElementById('iface-label').textContent = 'Interface: ' + (s.interfaces[0] || '—');
-  if (s.auth_enabled) document.getElementById('auth-label').textContent = '🔒 Session auth';
-  connectSocket();
-}
-initializeFallback();
-</script>
-</body>
-</html>
-"""

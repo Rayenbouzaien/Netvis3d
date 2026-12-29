@@ -545,3 +545,20 @@ class TestSessionRenewal:
         assert login.status_code == 200
         data = auth_client.get("/api/stats").json()
         assert 0 < data["session_expires_in"] <= 600
+
+
+
+def test_root_reports_missing_dashboard_assets_without_duplicate_ui(client, tmp_path, monkeypatch):
+    from bridge import api_server
+    monkeypatch.setattr(api_server, "DASHBOARD_FILE", tmp_path / "missing-index.html")
+    response = client.get("/")
+    assert response.status_code == 503
+    assert "Dashboard assets are missing" in response.text
+    assert "/docs" in response.text
+
+
+
+def test_root_serves_the_single_dashboard_bundle(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "NetVis3D" in response.text
