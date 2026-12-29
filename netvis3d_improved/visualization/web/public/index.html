@@ -58,6 +58,8 @@ aside{background:var(--bg1);border-right:1px solid var(--border);display:flex;fl
   margin-bottom:10px;display:flex;align-items:center;gap:6px}
 .aside-title::after{content:'';flex:1;height:1px;background:var(--border)}
 #radar-wrap{display:flex;justify-content:center;padding:4px 0 4px}
+#network-graph{width:100%;height:150px;border:1px solid var(--border);background:var(--bg2);overflow:hidden}
+#network-graph canvas{display:block}
 #radar{width:130px;height:130px;border-radius:50%;
   background:radial-gradient(ellipse at center,rgba(0,245,255,.04) 0%,transparent 70%),var(--bg2);
   border:1px solid var(--border2);position:relative;overflow:hidden}
@@ -191,7 +193,8 @@ pre.json-block::-webkit-scrollbar-thumb{background:var(--border2)}
 <aside>
   <div class="aside-section">
     <div class="aside-title">Activity</div>
-    <div id="radar-wrap"><div id="radar"><div id="radar-sweep"></div></div></div>
+    <div id="network-graph" aria-label="Live three-dimensional network topology"></div>
+    <div style="font-size:9px;color:var(--text2);margin-top:5px">Select a node to filter traffic by host</div>
   </div>
   <div class="aside-section">
     <div class="aside-title">Protocol</div>
@@ -273,8 +276,75 @@ pre.json-block::-webkit-scrollbar-thumb{background:var(--border2)}
   <div id="detail-body"></div>
 </div>
 <div id="toasts"></div>
+<script src="https://unpkg.com/3d-force-graph@1"></script>
 <script>
 const MAX_ROWS=500;
+const MAX_GRAPH_NODES=80,MAX_GRAPH_LINKS=160;
+let graph3d=null,graphNodes=new Map(),graphLinks=[],lastGraphUpdate=0;
+
+function initializeNetworkGraph(){
+  const mount=document.getElementById('network-graph');
+  if(typeof window.ForceGraph3D!=='function'){
+    mount.textContent='3D graph unavailable — check WebGL and CDN access';
+    mount.style.padding='12px';mount.style.fontSize='10px';mount.style.color='var(--text2)';
+    return
+  }
+  graph3d=window.ForceGraph3D()(mount)
+    .backgroundColor('#10142a')
+    .nodeLabel(n=>`${n.id} · ${n.role}`)
+    .nodeRelSize(3.5)
+    .nodeAutoColorBy('role')
+    .linkColor(()=> 'rgba(0,245,255,0.38)')
+    .linkOpacity(0.45)
+    .linkWidth(0.7)
+    .linkDirectionalArrowLength(2.5)
+    .linkDirectionalArrowRelPos(1)
+    .linkDirectionalParticles(1)
+    .linkDirectionalParticleWidth(1.2)
+    .linkDirectionalParticleSpeed(0.003)
+    .showNavInfo(false)
+    .onNodeClick(node=>{
+      const input=document.getElementById('search-input');
+      input.value=node.id;searchTerm=node.id.toLowerCase();rebuildTable()
+    })
+    .width(mount.clientWidth)
+    .height(mount.clientHeight);
+  const observer=new ResizeObserver(()=>{
+    if(graph3d)graph3d.width(mount.clientWidth).height(mount.clientHeight)
+  });
+  observer.observe(mount)
+}
+
+function hostRole(ip){
+  const value=String(ip).toLowerCase();
+  return value.startsWith('10.')||value.startsWith('192.168.')||
+    /^172\\.(1[6-9]|2[0-9]|3[01])\\./.test(value)||
+    value==='127.0.0.1'||value.startsWith('169.254.')||
+    value.startsWith('fc')||value.startsWith('fd')||value.startsWith('fe80:')
+    ?'private':'public'
+}
+
+function updateNetworkGraph(frame){
+  if(!graph3d)return;
+  const src=frame.src_ip,dst=frame.dst_ip;
+  if(!src||!dst)return;
+  for(const ip of [src,dst]){
+    if(!graphNodes.has(ip))graphNodes.set(ip,{id:ip,role:hostRole(ip)})
+  }
+  const detail=frame.method||frame.rpc_method||(frame.status?String(frame.status):(frame.app||'TCP'));
+  graphLinks.push({source:src,target:dst,label:detail});
+  if(graphLinks.length>MAX_GRAPH_LINKS)graphLinks.shift();
+  while(graphNodes.size>MAX_GRAPH_NODES){
+    const oldest=graphNodes.keys().next().value;
+    graphNodes.delete(oldest);
+    graphLinks=graphLinks.filter(link=>link.source!==oldest&&link.target!==oldest)
+  }
+  const now=Date.now();
+  if(now-lastGraphUpdate<100)return;
+  lastGraphUpdate=now;
+  graph3d.graphData({nodes:Array.from(graphNodes.values()),links:graphLinks.slice()})
+}
+
 const wsProtocol=location.protocol==='https:'?'wss':'ws';
 const wsUrl=`${wsProtocol}://${location.host}/ws`;
 let frameCache={},allRows=[],stats={total:0,http:0,rpc:0,rest:0,tcp:0};
@@ -322,13 +392,14 @@ async function initializeDashboard(){
   a.style.color=s.auth_enabled?'var(--lime)':'var(--text2)';
   connect()
 }
+initializeNetworkGraph();
 initializeDashboard();
 
 function addFrame(f){
   frameCache[f.id]=f;rateCount++;stats.total++;
   const p=f.app||'tcp';
   if(p==='http')stats.http++;else if(p==='json_rpc')stats.rpc++;else if(p==='rest')stats.rest++;else stats.tcp++;
-  updateHeaderStats();updateProtoBars();addRadarDot(f);
+  updateHeaderStats();updateProtoBars();updateNetworkGraph(f);
   if(!rowPassesFilter(f))return;
   prependRow(f)
 }
@@ -391,14 +462,6 @@ function updateStatusBar(){
   const parts=[];if(filterProto)parts.push(`proto=${filterProto}`);if(filterDir)parts.push(`dir=${filterDir}`);if(searchTerm)parts.push(`"${searchTerm}"`);
   document.getElementById('sb-filter').textContent=parts.join(', ')||'no filter'
 }
-function addRadarDot(f){
-  const radar=document.getElementById('radar');const dot=document.createElement('div');dot.className='radar-dot';
-  const a=Math.random()*Math.PI*2,r=20+Math.random()*40;
-  dot.style.left=(65+Math.cos(a)*r)+'px';dot.style.top=(65+Math.sin(a)*r)+'px';
-  dot.style.background=f.app==='http'?'#4f8fff':f.app==='json_rpc'?'var(--violet)':'var(--lime)';
-  radar.appendChild(dot);setTimeout(()=>dot.remove(),3000)
-}
-
 async function showDetail(id,tr){
   if(selectedTr)selectedTr.classList.remove('selected');selectedTr=tr;tr.classList.add('selected');
   document.getElementById('detail-title').textContent=`Frame #${id}`;
