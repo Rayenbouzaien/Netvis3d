@@ -289,6 +289,7 @@ function initializeNetworkGraph(){
     mount.style.padding='12px';mount.style.fontSize='10px';mount.style.color='var(--text2)';
     return
   }
+  try{
   graph3d=window.ForceGraph3D()(mount)
     .backgroundColor('#10142a')
     .nodeLabel(n=>`${n.id} · ${n.role}`)
@@ -296,6 +297,7 @@ function initializeNetworkGraph(){
     .nodeAutoColorBy('role')
     .linkColor(()=> 'rgba(0,245,255,0.38)')
     .linkOpacity(0.45)
+    .linkLabel('label')
     .linkWidth(0.7)
     .linkDirectionalArrowLength(2.5)
     .linkDirectionalArrowRelPos(1)
@@ -313,6 +315,10 @@ function initializeNetworkGraph(){
     if(graph3d)graph3d.width(mount.clientWidth).height(mount.clientHeight)
   });
   observer.observe(mount)
+  }catch(err){
+    graph3d=null;mount.textContent='3D graph could not initialize in this browser';
+    mount.style.padding='12px';mount.style.fontSize='10px';mount.style.color='var(--text2)'
+  }
 }
 
 function hostRole(ip){
