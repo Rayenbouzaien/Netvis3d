@@ -10,7 +10,7 @@ A powerful, real-time network packet analysis and visualization platform with an
 
 - **Real-Time Packet Capture**: Raw TCP packet sniffing with Scapy and Npcap
 - **Advanced Dissection**: Automatic protocol parsing for HTTP, JSON-RPC, and custom protocols
-- **Interactive 3D Dashboard**: WebGL-based network visualization with live frame streaming
+- **Interactive 3D Dashboard**: Live host-to-host topology graph with directed traffic links, plus frame-level inspection
 - **TCP Stream Reassembly**: Intelligent PDU extraction from fragmented TCP segments
 - **Demo Mode**: Built-in replay tool with 13 pre-recorded HTTP/JSON-RPC exchanges
 - **Offline Capture Import**: Upload bounded PCAP/PCAPNG files and replay TCP traffic through the same reassembly and dissection pipeline
@@ -25,6 +25,8 @@ A powerful, real-time network packet analysis and visualization platform with an
 | Python | 3.11 - 3.14 | 3.14 requires pydantic ≥ 2.11.0 |
 | pip | Latest | Dependency management |
 | Npcap (Windows) | Latest | Raw packet capture driver |
+| Browser | WebGL 2-capable | Required for the live 3D topology graph |
+| Network access | Optional | Loads the 3D graph library from unpkg; the dashboard shows a fallback if unavailable |
 | Node.js | Optional | For frontend build (not required for demo) |
 
 ## 🚀 Quick Start
@@ -62,6 +64,7 @@ python start.py --skip-tests
 Navigate to: **http://127.0.0.1:8000**
 
 You should see:
+- 🧭 Live 3D host topology graph; select a host node to filter the traffic table
 - 📊 Real-time frame counter
 - 📈 Protocol distribution chart (HTTP, JSON-RPC, etc.)
 - 🎮 Interactive 3D visualization
