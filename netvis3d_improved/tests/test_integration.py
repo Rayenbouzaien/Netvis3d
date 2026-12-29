@@ -302,3 +302,19 @@ class TestTransactionCorrelation:
         assert response.transaction_state == "unmatched"
         assert response.related_frame_id is None
         assert response.latency_ms is None
+
+
+    def test_expired_request_is_not_paired_with_late_response(self):
+        store = FrameStore()
+        request = self._frame(
+            frame_id=1, ts=100.0, src_ip="10.0.0.1", src_port=51000,
+            dst_ip="10.0.0.2", dst_port=80, direction="request",
+        )
+        response = self._frame(
+            frame_id=2, ts=221.0, src_ip="10.0.0.2", src_port=80,
+            dst_ip="10.0.0.1", dst_port=51000, direction="response",
+        )
+        store.add(request)
+        store.add(response)
+        assert request.transaction_state == "unmatched"
+        assert response.transaction_state == "unmatched"
