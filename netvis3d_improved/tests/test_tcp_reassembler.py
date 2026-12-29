@@ -279,7 +279,7 @@ def test_aggregate_buffer_budget_evicts_oldest_stream(id_gen, monkeypatch):
 def test_out_of_order_segments_are_reassembled_after_gap_closes(id_gen):
     r = TCPReassembler(next_id=id_gen)
     meta = _make_meta()
-    raw = b"GET /ordered HTTP/1.1\\r\\nHost: x.com\\r\\n\\r\\n"
+    raw = b"GET /ordered HTTP/1.1\r\nHost: x.com\r\n\r\n"
     base = 5001
     # Observe the SYN first so the receiver knows the expected sequence.
     assert r.feed(meta, b"", tcp_flags=0x02, seq=base) == []
@@ -296,7 +296,7 @@ def test_out_of_order_segments_are_reassembled_after_gap_closes(id_gen):
 def test_partially_overlapping_segment_only_appends_new_bytes(id_gen):
     r = TCPReassembler(next_id=id_gen)
     meta = _make_meta()
-    raw = b"GET /overlap HTTP/1.1\\r\\nHost: x.com\\r\\n\\r\\n"
+    raw = b"GET /overlap HTTP/1.1\r\nHost: x.com\r\n\r\n"
     base = 9001
     assert r.feed(meta, b"", tcp_flags=0x02, seq=base) == []
     assert r.feed(meta, raw[:18], seq=base) == []
@@ -309,7 +309,7 @@ def test_partially_overlapping_segment_only_appends_new_bytes(id_gen):
 def test_sequence_number_wraparound(id_gen):
     r = TCPReassembler(next_id=id_gen)
     meta = _make_meta()
-    raw = b"GET /wrap HTTP/1.1\\r\\nHost: x.com\\r\\n\\r\\n"
+    raw = b"GET /wrap HTTP/1.1\r\nHost: x.com\r\n\r\n"
     base = 0xFFFFFFF8
     assert r.feed(meta, b"", tcp_flags=0x02, seq=base) == []
     split = 12
