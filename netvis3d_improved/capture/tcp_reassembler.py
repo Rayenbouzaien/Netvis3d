@@ -36,6 +36,9 @@ class _Stream:
     last_seen:   float     = field(default_factory=time.monotonic)
     fin_seen:    bool      = False
     recent_segments: OrderedDict[tuple, None] = field(default_factory=OrderedDict)
+    next_seq: Optional[int] = None
+    out_of_order: OrderedDict[int, bytes] = field(default_factory=OrderedDict)
+    out_of_order_bytes: int = 0
 
 
 # ── Reassembler ───────────────────────────────────────────────────────────────
@@ -80,6 +83,11 @@ class TCPReassembler:
             return []
 
         if not payload:
+            # A SYN establishes the first expected payload sequence number.
+            if (tcp_flags & 0x02) and seq is not None:
+                stream = self._get_or_create(key)
+                stream.last_seen = time.monotonic()
+                stream.next_seq = seq & 0xFFFFFFFF
             return []
 
         # Reject a single oversized segment instead of appending it after
@@ -107,8 +115,11 @@ class TCPReassembler:
                 stream.recent_segments.popitem(last=False)
 
         # Per-stream overflow guard.
-        if len(stream.buf) + len(payload) > _MAX_BUF_BYTES:
+        if len(stream.buf) + stream.out_of_order_bytes + len(payload) > _MAX_BUF_BYTES:
             stream.buf.clear()
+            stream.out_of_order.clear()
+            stream.out_of_order_bytes = 0
+            stream.next_seq = None
 
         # Enforce a global memory budget. Evict least-recently-used streams
         # other than the stream currently receiving data.
@@ -116,7 +127,12 @@ class TCPReassembler:
             self._delete(key)
             return []
 
-        stream.buf += payload
+        if seq is None:
+            stream.buf += payload
+        else:
+            contiguous = self._sequence_payload(stream, seq, payload)
+            if contiguous:
+                stream.buf += contiguous
 
         if tcp_flags & 0x01:   # FIN received
             stream.fin_seen = True
@@ -147,7 +163,7 @@ class TCPReassembler:
         self._streams.pop(key, None)
 
     def _make_room(self, current_key: tuple, required_bytes: int) -> bool:
-        total = sum(len(stream.buf) for stream in self._streams.values())
+        total = sum(len(stream.buf) + stream.out_of_order_bytes for stream in self._streams.values())
         while total + required_bytes > _MAX_TOTAL_BUF_BYTES:
             oldest_key = next(
                 (key for key in self._streams if key != current_key), None
@@ -155,7 +171,7 @@ class TCPReassembler:
             if oldest_key is None:
                 return False
             evicted = self._streams.pop(oldest_key)
-            total -= len(evicted.buf)
+            total -= len(evicted.buf) + evicted.out_of_order_bytes
         return True
 
     def _evict_stale(self) -> None:
@@ -166,6 +182,72 @@ class TCPReassembler:
         ]
         for k in dead:
             del self._streams[k]
+
+
+    @staticmethod
+    def _sequence_payload(stream: _Stream, seq: int, payload: bytes) -> bytes:
+        """Return newly contiguous bytes, retaining future segments until gaps close.
+
+        TCP sequence comparisons use 32-bit serial arithmetic. If capture
+        starts midstream (without observing SYN), the first payload is used as
+        the provisional starting point.
+        """
+        mask = 0xFFFFFFFF
+        seq &= mask
+        if stream.next_seq is None:
+            stream.next_seq = (seq + len(payload)) & mask
+            return payload
+
+        expected = stream.next_seq
+        delta = (seq - expected) & mask
+        if delta == 0:
+            output = bytearray(payload)
+            stream.next_seq = (expected + len(payload)) & mask
+        elif delta < 0x80000000:
+            # Segment begins after a gap. Keep a bounded copy for later.
+            if seq not in stream.out_of_order:
+                if (len(stream.out_of_order) < 128 and
+                        stream.out_of_order_bytes + len(payload) <= _MAX_BUF_BYTES):
+                    stream.out_of_order[seq] = payload
+                    stream.out_of_order_bytes += len(payload)
+            return b""
+        else:
+            # Segment starts before expected. Trim bytes already delivered.
+            overlap = (expected - seq) & mask
+            if overlap >= len(payload):
+                return b""
+            suffix = payload[overlap:]
+            output = bytearray(suffix)
+            stream.next_seq = (expected + len(suffix)) & mask
+
+        # Consume queued segments that now cover the next expected byte.
+        while stream.out_of_order:
+            expected = stream.next_seq
+            selected = None
+            selected_overlap = None
+            for pending_seq, pending_data in stream.out_of_order.items():
+                forward = (pending_seq - expected) & mask
+                if forward == 0:
+                    selected = pending_seq
+                    selected_overlap = 0
+                    break
+                if forward >= 0x80000000:
+                    overlap = (expected - pending_seq) & mask
+                    if overlap < len(pending_data):
+                        selected = pending_seq
+                        selected_overlap = overlap
+                        break
+            if selected is None:
+                break
+            pending_data = stream.out_of_order.pop(selected)
+            stream.out_of_order_bytes -= len(pending_data)
+            suffix = pending_data[selected_overlap:]
+            if not suffix:
+                continue
+            output.extend(suffix)
+            stream.next_seq = (stream.next_seq + len(suffix)) & mask
+
+        return bytes(output)
 
     def _drain(self, meta: NetworkFrame, stream: _Stream) -> list[NetworkFrame]:
         """
