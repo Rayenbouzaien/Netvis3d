@@ -76,3 +76,15 @@ def test_capture_controls_wait_for_authenticated_dashboard_state():
     assert 'id="capture-interface" aria-label="Capture interface" disabled' in html
     assert "s.capture_running" in html
     assert "populateCaptureInterfaces(s.interfaces||[])" in html
+
+
+
+def test_dashboard_renews_sessions_before_websocket_expiry():
+    html = DASHBOARD.read_text(encoding="utf-8")
+    assert "function renewBrowserSession()" in html
+    assert "function scheduleSessionRenewal(authEnabled,expiresIn)" in html
+    assert "Math.min(remaining*0.7" in html
+    assert "s.session_expires_in" in html
+    assert "'/api/session/renew'" in html
+    assert "ws.close(4000,'Session renewed')" in html
+    assert "if(frameCache[f.id])return" in html

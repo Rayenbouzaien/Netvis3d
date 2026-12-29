@@ -267,6 +267,27 @@ async def create_browser_session(request: Request, response: Response):
     return {"status": "ok", "auth_enabled": True, "expires_in": SESSION_TTL_SECONDS}
 
 
+@app.post("/api/session/renew")
+async def renew_browser_session(request: Request, response: Response):
+    """Renew a still-valid browser session without resubmitting the API token."""
+    if not settings.api_token:
+        return {"status": "ok", "auth_enabled": False}
+    current = request.cookies.get(SESSION_COOKIE)
+    if not _valid_session(current):
+        raise HTTPException(status_code=401, detail="Browser session expired. Authenticate again.")
+    expires_at = str(int(time.time()) + SESSION_TTL_SECONDS)
+    response.set_cookie(
+        key=SESSION_COOKIE,
+        value=f"{expires_at}.{_session_signature(expires_at)}",
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        secure=_cookie_is_secure(),
+        samesite="strict",
+        path="/",
+    )
+    return {"status": "ok", "auth_enabled": True, "expires_in": SESSION_TTL_SECONDS}
+
+
 @app.get("/")
 async def root():
     """Serve the dashboard shell; protected data APIs still require authentication."""
@@ -431,15 +452,20 @@ async def import_capture(file: UploadFile = File(...)):
 
 
 @app.get("/api/stats", dependencies=[Depends(_verify_token)])
-async def get_stats():
+async def get_stats(request: Request):
     """
     Return capture statistics and protocol breakdown.
     FIX (was bug M2): stats are maintained incrementally in FrameStore.add()
     — this endpoint is now O(1) regardless of buffer size.
     """
     frame_stats = store.get_stats()
+    session_expires_in = None
+    session_cookie = request.cookies.get(SESSION_COOKIE)
+    if _valid_session(session_cookie):
+        session_expires_in = max(0, int(session_cookie.split(".", 1)[0]) - int(time.time()))
     return {
         **frame_stats,
+        "session_expires_in": session_expires_in,
         "capture_stats": sniffer.stats,
         "capture_running": sniffer.running,
         "interfaces":    list_interfaces(),

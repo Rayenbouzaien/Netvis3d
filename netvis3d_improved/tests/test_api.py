@@ -169,7 +169,7 @@ class TestGetStats:
 
     def test_has_required_keys(self, client):
         data = client.get("/api/stats").json()
-        for key in ("total", "by_proto", "by_method", "by_status", "capture_stats", "capture_running", "interfaces", "auth_enabled"):
+        for key in ("total", "by_proto", "by_method", "by_status", "capture_stats", "capture_running", "session_expires_in", "interfaces", "auth_enabled"):
             assert key in data, f"Missing key: {key}"
 
     def test_total_matches_store(self, client):
@@ -516,3 +516,32 @@ class TestDemoEndpoint:
     def test_demo_endpoint_requires_authentication(self, auth_client):
         response = auth_client.post("/api/demo")
         assert response.status_code == 401
+
+
+
+class TestSessionRenewal:
+    def test_renew_requires_a_valid_browser_session(self, auth_client):
+        response = auth_client.post("/api/session/renew")
+        assert response.status_code == 401
+
+    def test_valid_session_can_be_renewed_without_api_token_header(self, auth_client):
+        login = auth_client.post(
+            "/api/session",
+            headers={"X-API-Key": "test-token"},
+        )
+        assert login.status_code == 200
+        old_cookie = auth_client.cookies.get("netvis3d_session")
+        old_expiry = int(old_cookie.split(".", 1)[0])
+
+        renewed = auth_client.post("/api/session/renew")
+        assert renewed.status_code == 200
+        assert renewed.json()["expires_in"] == 600
+        new_cookie = auth_client.cookies.get("netvis3d_session")
+        assert int(new_cookie.split(".", 1)[0]) >= old_expiry
+
+
+    def test_session_expiry_is_reported_for_authenticated_browser_session(self, auth_client):
+        login = auth_client.post("/api/session", headers={"X-API-Key": "test-token"})
+        assert login.status_code == 200
+        data = auth_client.get("/api/stats").json()
+        assert 0 < data["session_expires_in"] <= 600
