@@ -15,7 +15,7 @@ A powerful, real-time network packet analysis and visualization platform with an
 - **Demo Mode**: Built-in replay tool with 13 pre-recorded HTTP/JSON-RPC exchanges
 - **Offline Capture Import**: Upload bounded PCAP/PCAPNG files and replay TCP traffic through the same reassembly and dissection pipeline
 - **Dashboard Controls**: Select a capture interface and start/stop live capture, load demo traffic, pause/resume the display, filter HTTP/RPC errors, and copy a redacted cURL reproduction for HTTP requests
-- **RESTful API**: REST interface with header authentication and short-lived browser sessions
+- **RESTful API**: REST interface with header authentication and short-lived browser sessions that renew automatically while the dashboard is open
 - **WebSocket Support**: Real-time frame streaming to connected clients
 - **Cross-Platform**: Runs on Windows (Npcap), macOS, and Linux
 
