@@ -86,6 +86,7 @@ You should see:
 
 **Option C: Load Demo Traffic**
 - Select **Load Demo Traffic** in the dashboard to inject the built-in HTTP/JSON-RPC sample frames without live capture.
+- Alternatively, launch with `python start.py --demo` to load the same traffic automatically after the API becomes ready.
 
 **Option D: Inject Demo Data**
 ```bash
