@@ -12,7 +12,7 @@ import pytest
 
 from capture.models import NetworkFrame, AppProtocol
 from capture.pipeline import dissect_frame
-from capture.sniffer import FrameStore
+from capture.sniffer import FrameStore, Sniffer
 from capture.tcp_reassembler import TCPReassembler
 
 
@@ -164,6 +164,23 @@ class TestReassemblerIntegration:
         frames = self._feed(big)   # must not raise
         assert isinstance(frames, list)
 
+
+
+def test_capture_start_failure_leaves_sniffer_stopped(monkeypatch):
+    class FailedAsyncSniffer:
+        def __init__(self, **_kwargs):
+            self.running = False
+
+        def start(self):
+            raise OSError("capture device unavailable")
+
+    monkeypatch.setattr("capture.sniffer.AsyncSniffer", FailedAsyncSniffer)
+    sniffer = Sniffer(FrameStore())
+
+    with pytest.raises(OSError, match="capture device unavailable"):
+        sniffer.start(iface="missing-interface")
+
+    assert sniffer.running is False
 
 # ── FrameStore concurrency test ───────────────────────────────────────────────
 
