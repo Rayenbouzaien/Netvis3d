@@ -14,6 +14,7 @@ A powerful, real-time network packet analysis and visualization platform with an
 - **TCP Stream Reassembly**: Intelligent PDU extraction from fragmented TCP segments
 - **Demo Mode**: Built-in replay tool with 13 pre-recorded HTTP/JSON-RPC exchanges
 - **Offline Capture Import**: Upload bounded PCAP/PCAPNG files and replay TCP traffic through the same reassembly and dissection pipeline
+- **Dashboard Controls**: Pause/resume the display without stopping capture, filter HTTP/RPC errors, and copy a redacted cURL reproduction for HTTP requests
 - **RESTful API**: REST interface with header authentication and short-lived browser sessions
 - **WebSocket Support**: Real-time frame streaming to connected clients
 - **Cross-Platform**: Runs on Windows (Npcap), macOS, and Linux
@@ -79,6 +80,9 @@ You should see:
 **Option B: Import an Offline Capture**
 - In the dashboard, select **Import PCAP / PCAPNG** and choose a `.pcap` or `.pcapng` file.
 - Uploads are limited to 50 MiB and processing to 250,000 packets per import.
+- **Pause View** pauses rendering only; live capture continues and the browser buffers up to 1,000 recent frames. Older buffered frames are discarded if that limit is exceeded.
+- **Errors Only** filters HTTP 4xx/5xx responses and JSON-RPC errors.
+- **Copy redacted cURL** omits authorization, cookies, API keys, token/password headers, and non-JSON request bodies. JSON body keys that look sensitive are replaced with `[REDACTED]`.
 - Parsed frames are added to the live dashboard without starting or stopping live capture.
 - Only protocols supported by the current dissectors are displayed; HTTPS application data remains encrypted.
 
