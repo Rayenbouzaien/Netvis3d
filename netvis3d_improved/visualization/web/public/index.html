@@ -207,6 +207,13 @@ pre.json-block::-webkit-scrollbar-thumb{background:var(--border2)}
         <div class="chip" data-filter="dir" data-val="response">RES</div>
       </div>
     </div>
+    <div class="filter-group">
+      <div class="filter-label">Errors</div>
+      <div class="filter-chips">
+        <div class="chip active" data-filter="errors" data-val="">ALL</div>
+        <div class="chip" data-filter="errors" data-val="only">ERRORS ONLY</div>
+      </div>
+    </div>
     <div class="filter-group" style="margin-top:8px">
       <div class="search-wrap">
         <span class="search-icon">⌕</span>
@@ -221,6 +228,7 @@ pre.json-block::-webkit-scrollbar-thumb{background:var(--border2)}
     <div id="pcap-status" style="font-size:9px;color:var(--text2);margin-top:4px">Max 50 MiB · HTTP/TCP payloads</div>
   </div>
   <div class="aside-section" style="margin-top:auto;border-top:1px solid var(--border);border-bottom:none">
+    <button class="btn btn-cyan" id="btn-pause">Ⅱ Pause View</button>
     <button class="btn btn-pink" id="btn-clear">⌫ Clear Frames</button>
     <button class="btn btn-cyan" id="btn-export">↓ Export JSON</button>
   </div>
@@ -337,7 +345,8 @@ function updateNetworkGraph(frame){
 const wsProtocol=location.protocol==='https:'?'wss':'ws';
 const wsUrl=`${wsProtocol}://${location.host}/ws`;
 let frameCache={},allRows=[],stats={total:0,http:0,rpc:0,rest:0,tcp:0};
-let filterProto='',filterDir='',searchTerm='',rateCount=0,ws,selectedTr=null;
+let filterProto='',filterDir='',searchTerm='',filterErrorsOnly=false,rateCount=0,ws,selectedTr=null;
+let viewPaused=false,pausedFrames=[];const MAX_PAUSED_FRAMES=1000;
 
 setInterval(()=>{document.getElementById('clock').textContent=new Date().toLocaleTimeString('en-GB',{hour12:false})},1000);
 setInterval(()=>{document.getElementById('h-rate').textContent=rateCount;rateCount=0},1000);
@@ -356,8 +365,16 @@ function connect(){
     setTimeout(connect,3000)
   };
   ws.onerror=()=>setStatus('ERROR',false);
-  ws.onmessage=(e)=>{const{event,data}=JSON.parse(e.data);if(event==='frame'||event==='history')addFrame(data)}
+  ws.onmessage=(e)=>{const{event,data}=JSON.parse(e.data);if(event==='frame'||event==='history')handleIncomingFrame(data)}
 }
+function handleIncomingFrame(frame){
+  if(!viewPaused){addFrame(frame);return}
+  pausedFrames.push(frame);
+  if(pausedFrames.length>MAX_PAUSED_FRAMES)pausedFrames.shift();
+  document.getElementById('btn-pause').textContent=`▶ Resume View (${pausedFrames.length})`;
+  updateStatusBar()
+}
+
 function setStatus(text,live){
   const p=document.getElementById('status-pill');
   p.className='header-pill '+(live?'pill-live':'pill-dead');
@@ -385,17 +402,21 @@ initializeNetworkGraph();
 initializeDashboard();
 
 function addFrame(f){
-  frameCache[f.id]=f;rateCount++;stats.total++;
+  frameCache[f.id]=f;allRows.unshift(f.id);rateCount++;stats.total++;
+  if(allRows.length>MAX_ROWS){
+    const old=allRows.pop();delete frameCache[old];
+    document.querySelector(`#tbody tr[data-id="${old}"]`)?.remove()
+  }
   const p=f.app||'tcp';
   if(p==='http')stats.http++;else if(p==='json_rpc')stats.rpc++;else if(p==='rest')stats.rest++;else stats.tcp++;
   updateHeaderStats();updateProtoBars();updateNetworkGraph(f);
-  if(!rowPassesFilter(f))return;
-  prependRow(f)
+  if(rowPassesFilter(f))prependRow(f);else updateStatusBar()
 }
 
 function rowPassesFilter(f){
   if(filterProto&&(f.app||'')!==filterProto)return false;
   if(filterDir&&(f.direction||'')!==filterDir)return false;
+  if(filterErrorsOnly&&!(Number(f.status)>=400||f.rpc_error===true))return false;
   if(searchTerm){
     const hay=[f.src||'',f.dst||'',f.method||'',f.uri||'',f.rpc_method||'',String(f.status||'')].join(' ').toLowerCase();
     if(!hay.includes(searchTerm))return false
@@ -416,14 +437,14 @@ function prependRow(f){
   const dir=f.direction==='request'?'<span class="dir-req">↑ REQ</span>':f.direction==='response'?'<span class="dir-res">↓ RES</span>':'<span style="color:var(--text2)">—</span>';
   const tr=document.createElement('tr');tr.dataset.id=f.id;
   tr.innerHTML=`<td class="col-id cell-id">${f.id}</td><td class="col-time cell-time">${ts}</td><td class="col-proto"><span class="proto-badge ${bc}">${app}</span></td><td class="col-dir">${dir}</td><td class="col-src">${e(f.src_ip||'')}</td><td class="col-dst">${e(f.dst_ip||'')}</td><td class="col-det">${det||'<span class="cell-det">—</span>'}</td><td class="col-len cell-len">${f.payload_len||0}</td>`;
-  tr.onclick=()=>showDetail(f.id,tr);tbody.prepend(tr);allRows.unshift(f.id);
-  if(allRows.length>MAX_ROWS){const old=allRows.pop();tbody.lastElementChild?.remove();delete frameCache[old]}
+  tr.onclick=()=>showDetail(f.id,tr);tbody.prepend(tr);
   updateStatusBar()
 }
 
 function rebuildTable(){
   const tbody=document.getElementById('tbody');tbody.innerHTML='';
-  allRows.filter(id=>frameCache[id]&&rowPassesFilter(frameCache[id])).forEach(id=>{
+  const visibleRows=allRows.filter(id=>frameCache[id]&&rowPassesFilter(frameCache[id]));
+  visibleRows.forEach(id=>{
     const f=frameCache[id];const tr=document.createElement('tr');tr.dataset.id=f.id;
     const ts=new Date(f.ts*1000).toLocaleTimeString('en-GB',{hour12:false,fractionalSecondDigits:2});
     const app=(f.app||'tcp').toUpperCase();const bc={HTTP:'badge-http',JSON_RPC:'badge-rpc',REST:'badge-rest',TCP:'badge-tcp'}[app]||'badge-tcp';
@@ -434,7 +455,14 @@ function rebuildTable(){
     const dir=f.direction==='request'?'<span class="dir-req">↑ REQ</span>':'<span class="dir-res">↓ RES</span>';
     tr.innerHTML=`<td class="col-id cell-id">${f.id}</td><td class="col-time cell-time">${ts}</td><td class="col-proto"><span class="proto-badge ${bc}">${app}</span></td><td class="col-dir">${dir}</td><td class="col-src">${e(f.src_ip||'')}</td><td class="col-dst">${e(f.dst_ip||'')}</td><td class="col-det">${det||'—'}</td><td class="col-len cell-len">${f.payload_len||0}</td>`;
     tr.onclick=()=>showDetail(f.id,tr);tbody.appendChild(tr)
-  });updateStatusBar()
+  });
+  const table=document.getElementById('frame-table'),empty=document.getElementById('empty');
+  if(visibleRows.length){table.style.display='';empty.style.display='none'}
+  else{
+    table.style.display='none';empty.style.display='';
+    empty.querySelector('.msg').textContent=allRows.length?'No frames match current filters':'Waiting for packets…'
+  }
+  updateStatusBar()
 }
 
 function updateHeaderStats(){document.getElementById('h-total').textContent=stats.total}
@@ -448,7 +476,7 @@ function updateProtoBars(){
 function updateStatusBar(){
   const vis=document.querySelectorAll('#tbody tr').length;
   document.getElementById('sb-count').textContent=`${vis} / ${stats.total} frames`;
-  const parts=[];if(filterProto)parts.push(`proto=${filterProto}`);if(filterDir)parts.push(`dir=${filterDir}`);if(searchTerm)parts.push(`"${searchTerm}"`);
+  const parts=[];if(filterProto)parts.push(`proto=${filterProto}`);if(filterDir)parts.push(`dir=${filterDir}`);if(filterErrorsOnly)parts.push('errors only');if(viewPaused)parts.push(`paused (${pausedFrames.length} buffered)`);if(searchTerm)parts.push(`"${searchTerm}"`);
   document.getElementById('sb-filter').textContent=parts.join(', ')||'no filter'
 }
 async function showDetail(id,tr){
@@ -463,12 +491,85 @@ async function showDetail(id,tr){
   const n=sec('Network');
   kv(n,'Frame ID',f.id);kv(n,'Timestamp',new Date(f.ts*1000).toISOString().replace('T',' ').replace('Z',''));
   kv(n,'Protocol',f.app_protocol?.toUpperCase(),f.color);kv(n,'Source',`${f.src_ip}:${f.src_port}`);kv(n,'Dest',`${f.dst_ip}:${f.dst_port}`);kv(n,'TTL',f.ttl);kv(n,'TCP Flags',`0x${(f.tcp_flags||0).toString(16).padStart(2,'0').toUpperCase()}`);kv(n,'Payload',`${f.payload_len} bytes`);kv(n,'Transaction',f.transaction_state);kv(n,'Related frame',f.related_frame_id);kv(n,'Latency',f.latency_ms==null?null:`${f.latency_ms.toFixed(2)} ms`);
-  if(f.http_request){const s=sec('HTTP Request');kv(s,'Method',f.http_request.method,'var(--cyan)');kv(s,'URI',f.http_request.uri);kv(s,'HTTP Version',f.http_request.http_version);kv(s,'Host',f.http_request.host);kv(s,'Content-Type',f.http_request.content_type);kv(s,'Content-Len',f.http_request.content_length);kv(s,'User-Agent',f.http_request.user_agent);if(f.http_request.body_json)jb(s,f.http_request.body_json)}
+  if(f.http_request){
+    const s=sec('HTTP Request');kv(s,'Method',f.http_request.method,'var(--cyan)');kv(s,'URI',f.http_request.uri);kv(s,'HTTP Version',f.http_request.http_version);kv(s,'Host',f.http_request.host);kv(s,'Content-Type',f.http_request.content_type);kv(s,'Content-Len',f.http_request.content_length);kv(s,'User-Agent',f.http_request.user_agent);if(f.http_request.body_json)jb(s,f.http_request.body_json);
+    const curlButton=document.createElement('button');curlButton.className='btn btn-cyan';curlButton.style.marginTop='8px';curlButton.textContent='Copy redacted cURL';curlButton.onclick=()=>copyCurlCommand(f);s.appendChild(curlButton)
+  }
   if(f.http_response){const c=f.http_response.status_code;const col=c>=500?'var(--pink)':c>=400?'var(--amber)':c>=200?'var(--lime)':'var(--text1)';const s=sec('HTTP Response');kv(s,'Status',`${c} ${f.http_response.status_text||''}`,col);kv(s,'HTTP Version',f.http_response.http_version);kv(s,'Content-Type',f.http_response.content_type);kv(s,'Content-Len',f.http_response.content_length);if(f.http_response.body_json)jb(s,f.http_response.body_json)}
   if(f.jsonrpc_request){const s=sec('JSON-RPC Request');kv(s,'Method',f.jsonrpc_request.method,'var(--violet)');kv(s,'Version',f.jsonrpc_request.version);kv(s,'ID',f.jsonrpc_request.id);if(f.jsonrpc_request.params!=null)jb(s,f.jsonrpc_request.params)}
   if(f.jsonrpc_response){const ok=!f.jsonrpc_response.is_error;const s=sec('JSON-RPC Response');kv(s,'Status',ok?'OK':'ERROR',ok?'var(--lime)':'var(--pink)');kv(s,'ID',f.jsonrpc_response.id);if(f.jsonrpc_response.error)jb(s,f.jsonrpc_response.error);else if(f.jsonrpc_response.result!=null)jb(s,f.jsonrpc_response.result)}
   document.getElementById('detail').classList.add('open')
 }
+
+function shellQuote(value){
+  return "'" + String(value).replace(/'/g,"'\\''") + "'";
+}
+
+function redactJson(value){
+  if(Array.isArray(value))return value.map(redactJson);
+  if(value&&typeof value==='object'){
+    const result={};
+    for(const [key,item] of Object.entries(value)){
+      result[key]=/(password|token|secret|credential|session|private[-_]?key|api[-_]?key|authorization|cookie)/i.test(key)
+        ?'[REDACTED]':redactJson(item)
+    }
+    return result
+  }
+  return value
+}
+
+function redactUrlSecrets(value){
+  try{
+    const url=new URL(value);
+    for(const key of [...url.searchParams.keys()]){
+      if(/(token|secret|password|credential|session|private[-_]?key|api[-_]?key|authorization)/i.test(key))
+        url.searchParams.set(key,'[REDACTED]')
+    }
+    return url.toString()
+  }catch(_){return value}
+}
+
+function buildCurlCommand(frame){
+  const request=frame.http_request;
+  if(!request)return null;
+  const fallbackHost=frame.dst_ip.includes(':')?`[${frame.dst_ip}]`:frame.dst_ip;
+  let host=request.host||fallbackHost;
+  if(frame.dst_port&&frame.dst_port!==80&&!/:\d+$/.test(host))host+=`:${frame.dst_port}`;
+  const uri=request.uri||'/';
+  const isAbsolute=uri.startsWith('http://')||uri.startsWith('https://');
+  const url=isAbsolute?uri:`http://${host}${uri.startsWith('/')?'':'/'}${uri}`;
+  const parts=[`curl -X ${shellQuote(request.method||'GET')}`,shellQuote(redactUrlSecrets(url))];
+  const headers=request.headers||{};
+  for(const [name,value] of Object.entries(headers)){
+    if(/^(host|content-length|connection|transfer-encoding)$/i.test(name))continue;
+    if(/(authorization|cookie|token|secret|password|credential|session|private[-_]?key|api[-_]?key)/i.test(name))continue;
+    parts.push('-H '+shellQuote(`${name}: ${value}`))
+  }
+  let body=null;
+  if(request.body_json!==null&&request.body_json!==undefined){
+    body=JSON.stringify(redactJson(request.body_json))
+  }else if(typeof request.body==='string'&&request.body){
+    try{body=JSON.stringify(redactJson(JSON.parse(request.body)))}catch(_){body=null}
+  }
+  if(body!==null)parts.push('--data-raw '+shellQuote(body));
+  return parts.join(' ')+'\n# Authorization, cookies, API keys and non-JSON bodies are omitted for safety.'
+}
+
+async function copyCurlCommand(frame){
+  const command=buildCurlCommand(frame);
+  if(!command){toast('No HTTP request to export','err');return}
+  try{
+    if(navigator.clipboard&&window.isSecureContext){
+      await navigator.clipboard.writeText(command)
+    }else{
+      const textarea=document.createElement('textarea');textarea.value=command;
+      textarea.style.position='fixed';textarea.style.opacity='0';document.body.appendChild(textarea);
+      textarea.select();document.execCommand('copy');textarea.remove()
+    }
+    toast('Redacted cURL command copied','ok')
+  }catch(err){toast('Clipboard access failed','err')}
+}
+
 function closeDetail(){document.getElementById('detail').classList.remove('open');if(selectedTr){selectedTr.classList.remove('selected');selectedTr=null}}
 
 document.querySelectorAll('.chip').forEach(chip=>{
@@ -476,14 +577,31 @@ document.querySelectorAll('.chip').forEach(chip=>{
     const f=chip.dataset.filter,v=chip.dataset.val;
     document.querySelectorAll(`.chip[data-filter="${f}"]`).forEach(c=>c.classList.remove('active'));
     chip.classList.add('active');
-    if(f==='proto')filterProto=v;if(f==='dir')filterDir=v;
+    if(f==='proto')filterProto=v;
+    if(f==='dir')filterDir=v;
+    if(f==='errors')filterErrorsOnly=(v==='only');
     rebuildTable()
   }
 });
 document.getElementById('search-input').oninput=(ev)=>{searchTerm=ev.target.value.toLowerCase().trim();rebuildTable()};
+document.getElementById('btn-pause').onclick=()=>{
+  viewPaused=!viewPaused;
+  const button=document.getElementById('btn-pause');
+  if(viewPaused){
+    button.textContent='▶ Resume View';
+    toast('View paused; capture continues in the background')
+  }else{
+    const queued=pausedFrames.splice(0);
+    button.textContent='Ⅱ Pause View';
+    queued.forEach(addFrame);
+    toast(`Resumed view; rendered ${queued.length} buffered frames`,'ok')
+  }
+  updateStatusBar()
+};
 document.getElementById('btn-clear').onclick=()=>{
-  frameCache={};allRows=[];stats={total:0,http:0,rpc:0,rest:0,tcp:0};
+  frameCache={};allRows=[];pausedFrames=[];stats={total:0,http:0,rpc:0,rest:0,tcp:0};
   graphNodes.clear();graphLinks=[];if(graph3d)graph3d.graphData({nodes:[],links:[]});
+  document.getElementById('btn-pause').textContent=viewPaused?'▶ Resume View':'Ⅱ Pause View';
   document.getElementById('tbody').innerHTML='';document.getElementById('frame-table').style.display='none';
   document.getElementById('empty').style.display='';updateHeaderStats();updateProtoBars();updateStatusBar();toast('Frames cleared')
 };
