@@ -256,11 +256,6 @@ class Sniffer:
         iface      = iface      or settings.capture_interface or auto_detect_interface()
         bpf_filter = bpf_filter or settings.capture_filter
 
-        with self._state_lock:
-            if self.running:
-                return
-            self._running = False
-
         console.print(f"[cyan]Starting capture on:[/cyan] [bold]{iface}[/bold]")
         console.print(f"[cyan]BPF filter:[/cyan] {bpf_filter!r}")
 
@@ -284,27 +279,28 @@ class Sniffer:
             store=False,        # don't buffer in Scapy's own memory
         )
         with self._state_lock:
+            # Recheck while holding the lock so concurrent start requests
+            # cannot create two Scapy capture workers.
+            if self.running:
+                return
             self._sniffer = candidate
-        try:
-            candidate.start()
-            with self._state_lock:
+            try:
+                candidate.start()
                 self._running = bool(getattr(candidate, "running", True))
-            if not self.running:
-                raise RuntimeError("Packet capture stopped during startup.")
-        except Exception:
-            with self._state_lock:
+                if not self.running:
+                    raise RuntimeError("Packet capture stopped during startup.")
+            except Exception:
                 self._running = False
                 self._sniffer = None
-            raise
+                raise
 
     def stop(self) -> None:
         with self._state_lock:
             active = self._sniffer
-        try:
-            if active and getattr(active, "running", False):
-                active.stop()
-        finally:
-            with self._state_lock:
+            try:
+                if active and getattr(active, "running", False):
+                    active.stop()
+            finally:
                 self._running = False
                 self._sniffer = None
         console.print("[yellow]Capture stopped.[/yellow]")
