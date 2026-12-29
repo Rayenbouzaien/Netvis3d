@@ -67,7 +67,6 @@ You should see:
 - 🧭 Live 3D host topology graph; select a host node to filter the traffic table
 - 📊 Real-time frame counter
 - 📈 Protocol distribution chart (HTTP, JSON-RPC, etc.)
-- 🎮 Interactive 3D visualization
 - 📋 Network activity table
 
 ### 4. Populate Dashboard (Demo)
