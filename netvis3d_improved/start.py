@@ -13,7 +13,7 @@ Usage:
   python start.py --help
 """
 from __future__ import annotations
-import argparse, datetime, logging, os, platform, shutil, signal
+import argparse, datetime, json, logging, os, platform, shutil, signal
 import subprocess, sys, threading, time, traceback, webbrowser
 from pathlib import Path
 
@@ -416,6 +416,42 @@ def run_tests() -> None:
 
 
 # ── Step 5 — launch ───────────────────────────────────────────────────────────
+def _load_demo_when_ready(url: str, api_token: str = "", timeout: int = 30) -> bool:
+    """Wait for the API server, then inject built-in demo traffic once."""
+    from urllib.error import HTTPError, URLError
+    from urllib.request import Request, urlopen
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        request = Request(f"{url}/api/demo", data=b"", method="POST")
+        if api_token:
+            request.add_header("X-API-Key", api_token)
+        try:
+            with urlopen(request, timeout=2) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            count = int(result.get("frames_injected", 0))
+            ok(f"Loaded {count} demo frames.")
+            _log.info(f"Startup demo loaded {count} frames")
+            return True
+        except HTTPError as exc:
+            if exc.code in (502, 503, 504):
+                time.sleep(0.5)
+                continue
+            err(f"Startup demo failed: HTTP {exc.code}")
+            _log.error(f"Startup demo failed: HTTP {exc.code}")
+            return False
+        except (URLError, TimeoutError, ConnectionError):
+            time.sleep(0.5)
+        except (ValueError, OSError) as exc:
+            err(f"Startup demo failed: {exc}")
+            _log.error(f"Startup demo failed: {exc}")
+            return False
+
+    warn("Startup demo timed out; use Load Demo Traffic in the dashboard.")
+    _log.warning("Startup demo timed out waiting for API server")
+    return False
+
+
 def launch(args) -> None:
     cfg      = _read_env()
     api_host = cfg.get("API_HOST", "127.0.0.1")
@@ -445,6 +481,14 @@ def launch(args) -> None:
     # standalone process would capture into a separate store and never feed
     # frames to the dashboard.
     info("Packet capture is managed by the API server lifespan.")
+
+    if args.demo:
+        info("Waiting for API readiness before loading demo traffic…")
+        threading.Thread(
+            target=_load_demo_when_ready,
+            args=(url, cfg.get("API_TOKEN", "").strip()),
+            daemon=True,
+        ).start()
 
     if not args.no_browser:
         def _open():
@@ -502,7 +546,7 @@ def launch(args) -> None:
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
-def parse_args():
+def parse_args(argv=None):
     p = argparse.ArgumentParser(
         description="NetVis3D — automated launcher with persistent logging",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -514,12 +558,14 @@ def parse_args():
             "  python start.py --skip-tests\n"
             "  python start.py --no-browser\n"
             "  python start.py --force\n"
+            "  python start.py --demo\n"
         ),
     )
     p.add_argument("--skip-tests",  action="store_true", help="Skip the test suite")
     p.add_argument("--no-browser",  action="store_true", help="Don't auto-open browser")
     p.add_argument("--force",       action="store_true", help="Skip admin/root prompt")
-    return p.parse_args()
+    p.add_argument("--demo",        action="store_true", help="Load built-in demo traffic after the API is ready")
+    return p.parse_args(argv)
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
