@@ -243,7 +243,7 @@ try:
         name="static",
     )
 except RuntimeError:
-    pass   # directory doesn't exist yet — inline UI serves instead
+    pass   # dashboard bundle may be absent; root returns an actionable 503 page
 
 
 # ── REST endpoints ────────────────────────────────────────────────────────────
