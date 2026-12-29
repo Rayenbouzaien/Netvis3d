@@ -84,6 +84,11 @@ class NetworkFrame(BaseModel):
     jsonrpc_request:  Optional[JSONRPCRequest]  = None
     jsonrpc_response: Optional[JSONRPCResponse] = None
 
+    # Application transaction correlation (same TCP flow, reverse direction).
+    related_frame_id: Optional[int] = None
+    latency_ms: Optional[float] = None
+    transaction_state: Optional[Literal["pending", "matched", "unmatched"]] = None
+
     # Visual hints for renderer
     color:      str = "#4f7cff"     # default blue
     anomaly_score: float = 0.0
@@ -119,4 +124,8 @@ class NetworkFrame(BaseModel):
             "rpc_method":   self.jsonrpc_request.method   if self.jsonrpc_request  else None,
             "rpc_id":       self.jsonrpc_request.id       if self.jsonrpc_request  else None,
             "rpc_error":    self.jsonrpc_response.is_error if self.jsonrpc_response else None,
+            "related_frame_id": self.related_frame_id,
+            "latency_ms": self.latency_ms,
+            "transaction_state": self.transaction_state,
+            "status_text": self.http_response.status_text if self.http_response else None,
         }
