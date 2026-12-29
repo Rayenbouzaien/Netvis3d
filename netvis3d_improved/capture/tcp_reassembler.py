@@ -115,8 +115,11 @@ class TCPReassembler:
                 stream.recent_segments.popitem(last=False)
 
         # Per-stream overflow guard.
-        if len(stream.buf) + len(payload) > _MAX_BUF_BYTES:
+        if len(stream.buf) + stream.out_of_order_bytes + len(payload) > _MAX_BUF_BYTES:
             stream.buf.clear()
+            stream.out_of_order.clear()
+            stream.out_of_order_bytes = 0
+            stream.next_seq = None
 
         # Enforce a global memory budget. Evict least-recently-used streams
         # other than the stream currently receiving data.
@@ -160,7 +163,7 @@ class TCPReassembler:
         self._streams.pop(key, None)
 
     def _make_room(self, current_key: tuple, required_bytes: int) -> bool:
-        total = sum(len(stream.buf) for stream in self._streams.values())
+        total = sum(len(stream.buf) + stream.out_of_order_bytes for stream in self._streams.values())
         while total + required_bytes > _MAX_TOTAL_BUF_BYTES:
             oldest_key = next(
                 (key for key in self._streams if key != current_key), None
@@ -168,7 +171,7 @@ class TCPReassembler:
             if oldest_key is None:
                 return False
             evicted = self._streams.pop(oldest_key)
-            total -= len(evicted.buf)
+            total -= len(evicted.buf) + evicted.out_of_order_bytes
         return True
 
     def _evict_stale(self) -> None:
