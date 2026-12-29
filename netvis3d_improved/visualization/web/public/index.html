@@ -179,15 +179,15 @@ pre.json-block::-webkit-scrollbar-thumb{background:var(--border2)}
 <aside>
   <div class="aside-section">
     <div class="aside-title">Live Capture</div>
-    <select id="capture-interface" aria-label="Capture interface">
+    <select id="capture-interface" aria-label="Capture interface" disabled>
       <option value="">Auto-detect interface</option>
     </select>
     <div class="filter-chips">
-      <button class="btn btn-cyan" id="btn-start">▶ Start</button>
-      <button class="btn btn-pink" id="btn-stop">■ Stop</button>
+      <button class="btn btn-cyan" id="btn-start" disabled>▶ Start</button>
+      <button class="btn btn-pink" id="btn-stop" disabled>■ Stop</button>
     </div>
     <div id="capture-status">Checking capture state…</div>
-    <button class="btn btn-cyan" id="btn-demo">Load Demo Traffic</button>
+    <button class="btn btn-cyan" id="btn-demo" disabled>Load Demo Traffic</button>
   </div>
   <div class="aside-section">
     <div class="aside-title">Activity</div>
@@ -408,6 +408,8 @@ async function initializeDashboard(){
   if(!response.ok){setStatus('API UNAVAILABLE',false);toast('Unable to load API status','err');return}
   const s=await response.json();
   populateCaptureInterfaces(s.interfaces||[]);
+  document.getElementById('capture-interface').disabled=false;
+  document.getElementById('btn-demo').disabled=false;
   updateCaptureState(!!s.capture_running,s.capture_running?'Live capture running':'Live capture stopped');
   if(s.interfaces?.[0])document.getElementById('iface-label').textContent=s.interfaces[0];
   const a=document.getElementById('sb-auth');
