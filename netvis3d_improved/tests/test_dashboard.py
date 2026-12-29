@@ -49,3 +49,10 @@ def test_dashboard_keeps_filtered_frames_for_later_filter_changes():
     assert "allRows.unshift(f.id)" in add_frame
     assert "if(rowPassesFilter(f))prependRow(f)" in add_frame
     assert "allRows.unshift" not in render_frame
+
+
+def test_dashboard_rebuilds_empty_state_after_filter_changes():
+    html = DASHBOARD.read_text(encoding="utf-8")
+    rebuild = html.split("function rebuildTable(){", 1)[1].split("function updateHeaderStats", 1)[0]
+    assert "const visibleRows=allRows.filter" in rebuild
+    assert "No frames match current filters" in rebuild
