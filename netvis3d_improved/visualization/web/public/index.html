@@ -510,6 +510,17 @@ function redactJson(value){
   return value
 }
 
+function redactUrlSecrets(value){
+  try{
+    const url=new URL(value);
+    for(const key of [...url.searchParams.keys()]){
+      if(/(token|secret|password|api[-_]?key|authorization)/i.test(key))
+        url.searchParams.set(key,'[REDACTED]')
+    }
+    return url.toString()
+  }catch(_){return value}
+}
+
 function buildCurlCommand(frame){
   const request=frame.http_request;
   if(!request)return null;
@@ -519,7 +530,7 @@ function buildCurlCommand(frame){
   const uri=request.uri||'/';
   const isAbsolute=uri.startsWith('http://')||uri.startsWith('https://');
   const url=isAbsolute?uri:`http://${host}${uri.startsWith('/')?'':'/'}${uri}`;
-  const parts=[`curl -X ${shellQuote(request.method||'GET')}`,shellQuote(url)];
+  const parts=[`curl -X ${shellQuote(request.method||'GET')}`,shellQuote(redactUrlSecrets(url))];
   const headers=request.headers||{};
   for(const [name,value] of Object.entries(headers)){
     if(/^(host|content-length|connection|transfer-encoding)$/i.test(name))continue;
