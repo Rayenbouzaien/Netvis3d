@@ -545,3 +545,24 @@ class TestSessionRenewal:
         assert login.status_code == 200
         data = auth_client.get("/api/stats").json()
         assert 0 < data["session_expires_in"] <= 600
+
+
+
+def test_dashboard_uses_one_shared_frame_row_renderer():
+    html = DASHBOARD.read_text(encoding="utf-8")
+    assert html.count("function createFrameRow(f)") == 1
+    prepend = html.split("function prependRow(f){", 1)[1].split("function rebuildTable", 1)[0]
+    rebuild = html.split("function rebuildTable(){", 1)[1].split("function updateHeaderStats", 1)[0]
+    assert "createFrameRow(f)" in prepend
+    assert "createFrameRow(frameCache[id])" in rebuild
+    assert "tr.innerHTML" not in prepend
+    assert "tr.innerHTML" not in rebuild
+
+
+
+def test_root_reports_missing_dashboard_assets_without_duplicate_ui(client, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    response = client.get("/")
+    assert response.status_code == 503
+    assert "Dashboard assets are missing" in response.text
+    assert "/docs" in response.text
