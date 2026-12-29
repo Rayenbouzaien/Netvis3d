@@ -544,7 +544,6 @@ function buildCurlCommand(frame){
     try{body=JSON.stringify(redactJson(JSON.parse(request.body)))}catch(_){body=null}
   }
   if(body!==null)parts.push('--data-raw '+shellQuote(body));
-  parts.push('# Authorization, cookies, API keys and non-JSON bodies are omitted for safety.');
   return parts.join(' ')+'\n# Authorization, cookies, API keys and non-JSON bodies are omitted for safety.'
 }
 
