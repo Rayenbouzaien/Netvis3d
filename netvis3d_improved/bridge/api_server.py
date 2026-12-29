@@ -300,7 +300,9 @@ async def inject_frame(request: Request):
             dst_port = int(dst.rsplit(":", 1)[-1])
         app_protocol = frame_data.get("app_protocol") or frame_data.get("app", "unknown")
         frame = NetworkFrame(
-            id=frame_data.get("id", len(store.all())),
+            # Injected IDs are untrusted external metadata. Allocate from the
+            # same monotonic counter used by live capture to prevent collisions.
+            id=store.next_id(),
             ts=frame_data.get("ts", time.time()),
             src_ip=src_ip,
             src_port=src_port,
@@ -388,11 +390,19 @@ async def stop_capture():
 async def start_capture(iface: Optional[str] = None):
     if sniffer.running:
         return {"status": "already running"}
-    threading.Thread(
-        target=sniffer.start,
-        kwargs={"iface": iface},
-        daemon=True,
-    ).start()
+    try:
+        # AsyncSniffer.start() waits until Scapy's capture worker has started.
+        # Await it so startup failures are reported instead of returning a
+        # misleading "started" response from a detached background thread.
+        await asyncio.to_thread(sniffer.start, iface=iface)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Packet capture could not be started. Check the interface, "
+                   "capture permissions, and packet-capture driver.",
+        ) from exc
+    if not sniffer.running:
+        raise HTTPException(status_code=503, detail="Packet capture stopped during startup.")
     return {"status": "started", "interface": iface}
 
 

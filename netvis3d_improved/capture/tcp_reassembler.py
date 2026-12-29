@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 import time
+import hashlib
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Optional, Callable
@@ -34,6 +35,7 @@ class _Stream:
     buf:         bytearray = field(default_factory=bytearray)
     last_seen:   float     = field(default_factory=time.monotonic)
     fin_seen:    bool      = False
+    recent_segments: OrderedDict[tuple, None] = field(default_factory=OrderedDict)
 
 
 # ── Reassembler ───────────────────────────────────────────────────────────────
@@ -64,6 +66,7 @@ class TCPReassembler:
         frame:     NetworkFrame,
         payload:   bytes,
         tcp_flags: int = 0,
+        seq: Optional[int] = None,
     ) -> list[NetworkFrame]:
         """
         Append payload to the stream buffer and extract complete PDUs.
@@ -87,6 +90,21 @@ class TCPReassembler:
 
         stream = self._get_or_create(key)
         stream.last_seen = time.monotonic()
+
+        # Suppress exact TCP retransmissions. Sequence number plus a digest
+        # distinguishes a retransmission from legitimate repeated payload.
+        if seq is not None:
+            segment_key = (
+                seq & 0xFFFFFFFF,
+                len(payload),
+                hashlib.blake2s(payload, digest_size=8).digest(),
+            )
+            if segment_key in stream.recent_segments:
+                stream.recent_segments.move_to_end(segment_key)
+                return []
+            stream.recent_segments[segment_key] = None
+            while len(stream.recent_segments) > 256:
+                stream.recent_segments.popitem(last=False)
 
         # Per-stream overflow guard.
         if len(stream.buf) + len(payload) > _MAX_BUF_BYTES:
@@ -242,7 +260,7 @@ class TCPReassembler:
         # Chunked transfer encoding
         te = (resp.headers or {}).get("transfer-encoding", "")
         if "chunked" in te.lower():
-            return body_bytes.endswith(b"0\r\n\r\n")
+            return _chunked_message_length(data, idx + len(sep)) is not None
 
         cl = resp.content_length
         if cl is None:
@@ -264,10 +282,50 @@ class TCPReassembler:
             return len(data)   # raw JSON — consumed everything
 
         header_end = idx + len(sep)
+        if frame.http_response is not None:
+            transfer_encoding = (frame.http_response.headers or {}).get("transfer-encoding", "")
+            if "chunked" in transfer_encoding.lower():
+                chunked_length = _chunked_message_length(data, header_end)
+                return header_end + chunked_length if chunked_length is not None else 0
         cl = _extract_content_length(data[:idx])
         if cl is not None:
             return header_end + cl
         return header_end
+
+
+
+def _chunked_message_length(data: bytes, body_start: int) -> Optional[int]:
+    """Return encoded chunk-body length, including the terminal chunk/trailers.
+
+    The result is relative to body_start. None means the body is incomplete
+    or malformed; no bytes are consumed in that case.
+    """
+    pos = body_start
+    while True:
+        line_end = data.find(b"\r\n", pos)
+        if line_end < 0:
+            return None
+        size_token = data[pos:line_end].split(b";", 1)[0].strip()
+        try:
+            chunk_size = int(size_token, 16)
+        except ValueError:
+            return None
+        pos = line_end + 2
+
+        if chunk_size == 0:
+            if data[pos:pos + 2] == b"\r\n":
+                return pos + 2 - body_start
+            trailer_end = data.find(b"\r\n\r\n", pos)
+            if trailer_end < 0:
+                return None
+            return trailer_end + 4 - body_start
+
+        chunk_end = pos + chunk_size
+        if len(data) < chunk_end + 2:
+            return None
+        if data[chunk_end:chunk_end + 2] != b"\r\n":
+            return None
+        pos = chunk_end + 2
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

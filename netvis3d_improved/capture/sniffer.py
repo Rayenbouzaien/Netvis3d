@@ -123,6 +123,7 @@ class FrameStore:
         """Add a frame, update incremental stats, and fire async callbacks."""
         with self._lock:
             self._buf.append(frame)
+            self._counter = max(self._counter, frame.id)
             self._stats.update(frame)   # O(1) — no full-scan needed
 
         # Fire callbacks from the sniffer thread via the async event loop
@@ -195,7 +196,12 @@ class PacketProcessor:
             tcp_flags   = flags,
         )
 
-        frames = self.reassembler.feed(meta, raw, flags)
+        # SYN consumes one sequence number before any payload bytes.
+        seq = int(tcp.seq)
+        if flags & 0x02:
+            seq = (seq + 1) & 0xFFFFFFFF
+
+        frames = self.reassembler.feed(meta, raw, flags, seq=seq)
         for frame in frames:
             self.store.add(frame)
         return frames
@@ -216,7 +222,8 @@ class Sniffer:
         self.store      = store
         self.processor  = PacketProcessor(store)
         self._sniffer:  Optional[AsyncSniffer] = None
-        self.running    = False
+        self._running = False
+        self._state_lock = threading.RLock()
         # Thread-safe counters
         self._stats_lock = threading.Lock()
         self._raw_stats  = {"total": 0, "parsed": 0, "errors": 0}
@@ -232,6 +239,13 @@ class Sniffer:
             with self._stats_lock:
                 self._raw_stats["errors"] += 1
             console.print(f"[red]Packet error: {exc}[/red]")
+
+    @property
+    def running(self) -> bool:
+        with self._state_lock:
+            if not self._running or self._sniffer is None:
+                return False
+            return bool(getattr(self._sniffer, "running", True))
 
     def start(
         self,
@@ -257,20 +271,38 @@ class Sniffer:
                     "[yellow]Note: Run as root (sudo) on Linux/macOS for raw capture.[/yellow]"
                 )
 
-        self._sniffer = AsyncSniffer(
+        candidate = AsyncSniffer(
             iface=iface,
             filter=bpf_filter,
             prn=self._on_packet,
             count=count,
             store=False,        # don't buffer in Scapy's own memory
         )
-        self._sniffer.start()
-        self.running = True
+        with self._state_lock:
+            # Recheck while holding the lock so concurrent start requests
+            # cannot create two Scapy capture workers.
+            if self.running:
+                return
+            self._sniffer = candidate
+            try:
+                candidate.start()
+                self._running = bool(getattr(candidate, "running", True))
+                if not self.running:
+                    raise RuntimeError("Packet capture stopped during startup.")
+            except Exception:
+                self._running = False
+                self._sniffer = None
+                raise
 
     def stop(self) -> None:
-        if self._sniffer:
-            self._sniffer.stop()
-        self.running = False
+        with self._state_lock:
+            active = self._sniffer
+            try:
+                if active and getattr(active, "running", False):
+                    active.stop()
+            finally:
+                self._running = False
+                self._sniffer = None
         console.print("[yellow]Capture stopped.[/yellow]")
         with self._stats_lock:
             s = dict(self._raw_stats)

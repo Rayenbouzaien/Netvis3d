@@ -214,6 +214,22 @@ class TestCaptureControl:
         assert r.status_code == 200
         assert r.json()["status"] in ("started", "already running")
 
+
+
+    def test_start_capture_reports_startup_failure(self, client, monkeypatch):
+        from bridge import api_server
+
+        class FailingSniffer:
+            running = False
+
+            def start(self, **_kwargs):
+                raise OSError("capture device unavailable")
+
+        monkeypatch.setattr(api_server, "sniffer", FailingSniffer())
+        response = client.post("/api/capture/start")
+        assert response.status_code == 503
+        assert "Packet capture could not be started" in response.json()["detail"]
+
     def test_start_already_running(self, client, monkeypatch, fresh_store):
         from bridge import api_server
         mock = _MockSniffer()
@@ -345,11 +361,28 @@ class TestFrameInjection:
         }
         response = client.post("/api/inject", json=payload)
         assert response.status_code == 200
-        assert response.json() == {"status": "ok", "frame_id": 50}
-        detail = client.get("/api/frames/50")
+        assert response.json() == {"status": "ok", "frame_id": 3}
+        detail = client.get("/api/frames/3")
         assert detail.status_code == 200
         assert detail.json()["http_request"]["method"] == "GET"
         assert detail.json()["http_request"]["uri"] == "/demo"
+
+
+    def test_injected_ids_are_allocated_and_never_reused(self, client):
+        payload = {
+            "id": 1, "ts": time.time(), "src": "10.0.0.1:1234",
+            "dst": "10.0.0.2:80", "app": "http", "direction": "request",
+            "method": "GET", "uri": "/same-id",
+        }
+        first = client.post("/api/inject", json=payload)
+        second = client.post("/api/inject", json=payload)
+
+        assert first.status_code == second.status_code == 200
+        first_id = first.json()["frame_id"]
+        second_id = second.json()["frame_id"]
+        assert first_id != second_id
+        assert first_id > 2
+        assert second_id > first_id
 
     def test_rejects_unknown_top_level_fields(self, client):
         response = client.post("/api/inject", json={"id": 1, "unexpected": "value"})
