@@ -171,14 +171,14 @@ def test_chunked_response_is_consumed_before_next_response(id_gen):
     meta = _make_meta(src_ip="2.2.2.2", src_port=80,
                       dst_ip="1.1.1.1", dst_port=50000)
     chunked = (
-        b"HTTP/1.1 200 OK\\r\\n"
-        b"Transfer-Encoding: chunked\\r\\n"
-        b"Content-Type: text/plain\\r\\n\\r\\n"
-        b"4\\r\\nWiki\\r\\n"
-        b"5\\r\\npedia\\r\\n"
-        b"0\\r\\n\\r\\n"
+        b"HTTP/1.1 200 OK\r\n"
+        b"Transfer-Encoding: chunked\r\n"
+        b"Content-Type: text/plain\r\n\r\n"
+        b"4\r\nWiki\r\n"
+        b"5\r\npedia\r\n"
+        b"0\r\n\r\n"
     )
-    following = b"HTTP/1.1 204 No Content\\r\\nContent-Length: 0\\r\\n\\r\\n"
+    following = b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"
 
     frames = r.feed(meta, chunked + following)
     assert [frame.http_response.status_code for frame in frames] == [200, 204]
@@ -192,11 +192,11 @@ def test_chunked_response_waits_for_terminal_chunk(id_gen):
     meta = _make_meta(src_ip="2.2.2.2", src_port=80,
                       dst_ip="1.1.1.1", dst_port=50000)
     prefix = (
-        b"HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n"
-        b"3\\r\\nabc\\r\\n"
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        b"3\r\nabc\r\n"
     )
     assert r.feed(meta, prefix) == []
-    frames = r.feed(meta, b"0\\r\\n\\r\\n")
+    frames = r.feed(meta, b"0\r\n\r\n")
     assert len(frames) == 1
     assert frames[0].http_response.status_code == 200
 
@@ -206,9 +206,9 @@ def test_exact_retransmission_is_not_appended_twice(id_gen):
     meta = _make_meta()
     body = b'{"ok":true}'
     header = (
-        b"POST /submit HTTP/1.1\\r\\n"
-        b"Content-Type: application/json\\r\\n"
-        b"Content-Length: " + str(len(body)).encode() + b"\\r\\n\\r\\n"
+        b"POST /submit HTTP/1.1\r\n"
+        b"Content-Type: application/json\r\n"
+        b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n"
     )
     assert r.feed(meta, header, seq=1000) == []
     # Same TCP sequence and payload: this is a retransmission, not new data.
