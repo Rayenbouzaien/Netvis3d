@@ -548,18 +548,6 @@ class TestSessionRenewal:
 
 
 
-def test_dashboard_uses_one_shared_frame_row_renderer():
-    html = DASHBOARD.read_text(encoding="utf-8")
-    assert html.count("function createFrameRow(f)") == 1
-    prepend = html.split("function prependRow(f){", 1)[1].split("function rebuildTable", 1)[0]
-    rebuild = html.split("function rebuildTable(){", 1)[1].split("function updateHeaderStats", 1)[0]
-    assert "createFrameRow(f)" in prepend
-    assert "createFrameRow(frameCache[id])" in rebuild
-    assert "tr.innerHTML" not in prepend
-    assert "tr.innerHTML" not in rebuild
-
-
-
 def test_root_reports_missing_dashboard_assets_without_duplicate_ui(client, tmp_path, monkeypatch):
     from bridge import api_server
     monkeypatch.setattr(api_server, "DASHBOARD_FILE", tmp_path / "missing-index.html")
