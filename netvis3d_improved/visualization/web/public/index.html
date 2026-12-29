@@ -318,7 +318,7 @@ function initializeNetworkGraph(){
 function hostRole(ip){
   const value=String(ip).toLowerCase();
   return value.startsWith('10.')||value.startsWith('192.168.')||
-    /^172\\.(1[6-9]|2[0-9]|3[01])\\./.test(value)||
+    /^172\.(1[6-9]|2[0-9]|3[01])\\./.test(value)||
     value==='127.0.0.1'||value.startsWith('169.254.')||
     value.startsWith('fc')||value.startsWith('fd')||value.startsWith('fe80:')
     ?'private':'public'
@@ -332,17 +332,17 @@ function updateNetworkGraph(frame){
     if(!graphNodes.has(ip))graphNodes.set(ip,{id:ip,role:hostRole(ip)})
   }
   const detail=frame.method||frame.rpc_method||(frame.status?String(frame.status):(frame.app||'TCP'));
-  graphLinks.push({source:src,target:dst,label:detail});
+  graphLinks.push({sourceId:src,targetId:dst,label:detail});
   if(graphLinks.length>MAX_GRAPH_LINKS)graphLinks.shift();
   while(graphNodes.size>MAX_GRAPH_NODES){
     const oldest=graphNodes.keys().next().value;
     graphNodes.delete(oldest);
-    graphLinks=graphLinks.filter(link=>link.source!==oldest&&link.target!==oldest)
+    graphLinks=graphLinks.filter(link=>link.sourceId!==oldest&&link.targetId!==oldest)
   }
   const now=Date.now();
   if(now-lastGraphUpdate<100)return;
   lastGraphUpdate=now;
-  graph3d.graphData({nodes:Array.from(graphNodes.values()),links:graphLinks.slice()})
+  graph3d.graphData({nodes:Array.from(graphNodes.values()),links:graphLinks.map(link=>({source:link.sourceId,target:link.targetId,label:link.label}))})
 }
 
 const wsProtocol=location.protocol==='https:'?'wss':'ws';
