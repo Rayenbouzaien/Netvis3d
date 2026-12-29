@@ -82,6 +82,15 @@ class TCPReassembler:
         if not payload:
             return []
 
+        # Reject a single oversized segment instead of appending it after
+        # clearing the stream (which previously allowed >1 MiB allocations).
+        if len(payload) > _MAX_BUF_BYTES:
+            self._delete(key)
+            return []
+
+        stream = self._get_or_create(key)
+        stream.last_seen = time.monotonic()
+
         # Suppress exact TCP retransmissions. Sequence number plus a digest
         # distinguishes a retransmission from legitimate repeated payload.
         if seq is not None:
@@ -96,15 +105,6 @@ class TCPReassembler:
             stream.recent_segments[segment_key] = None
             while len(stream.recent_segments) > 256:
                 stream.recent_segments.popitem(last=False)
-
-        # Reject a single oversized segment instead of appending it after
-        # clearing the stream (which previously allowed >1 MiB allocations).
-        if len(payload) > _MAX_BUF_BYTES:
-            self._delete(key)
-            return []
-
-        stream = self._get_or_create(key)
-        stream.last_seen = time.monotonic()
 
         # Per-stream overflow guard.
         if len(stream.buf) + len(payload) > _MAX_BUF_BYTES:
