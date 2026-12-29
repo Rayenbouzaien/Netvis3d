@@ -233,11 +233,13 @@ app.add_middleware(
     allow_headers     = ["X-API-Key", "Content-Type"],
 )
 
-# Serve the web UI from visualization/web/public
+# Resolve the dashboard relative to this module, not the process working directory.
+DASHBOARD_FILE = Path(__file__).resolve().parents[1] / "visualization" / "web" / "public" / "index.html"
+
 try:
     app.mount(
         "/static",
-        StaticFiles(directory="visualization/web/public"),
+        StaticFiles(directory=str(DASHBOARD_FILE.parent)),
         name="static",
     )
 except RuntimeError:
@@ -291,10 +293,8 @@ async def renew_browser_session(request: Request, response: Response):
 @app.get("/")
 async def root():
     """Serve the dashboard shell; protected data APIs still require authentication."""
-    import os
-    ui_path = "visualization/web/public/index.html"
-    if os.path.isfile(ui_path):
-        return FileResponse(ui_path)
+    if DASHBOARD_FILE.is_file():
+        return FileResponse(str(DASHBOARD_FILE))
     return HTMLResponse(
         "<!doctype html><html lang='en'><meta charset='utf-8'>"
         "<title>NetVis3D dashboard unavailable</title>"
