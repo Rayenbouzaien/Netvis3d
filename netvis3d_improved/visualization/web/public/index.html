@@ -510,7 +510,7 @@ function redactJson(value){
   if(value&&typeof value==='object'){
     const result={};
     for(const [key,item] of Object.entries(value)){
-      result[key]=/(password|token|secret|api[-_]?key|authorization|cookie)/i.test(key)
+      result[key]=/(password|token|secret|credential|session|private[-_]?key|api[-_]?key|authorization|cookie)/i.test(key)
         ?'[REDACTED]':redactJson(item)
     }
     return result
@@ -522,7 +522,7 @@ function redactUrlSecrets(value){
   try{
     const url=new URL(value);
     for(const key of [...url.searchParams.keys()]){
-      if(/(token|secret|password|api[-_]?key|authorization)/i.test(key))
+      if(/(token|secret|password|credential|session|private[-_]?key|api[-_]?key|authorization)/i.test(key))
         url.searchParams.set(key,'[REDACTED]')
     }
     return url.toString()
@@ -542,7 +542,7 @@ function buildCurlCommand(frame){
   const headers=request.headers||{};
   for(const [name,value] of Object.entries(headers)){
     if(/^(host|content-length|connection|transfer-encoding)$/i.test(name))continue;
-    if(/(authorization|cookie|token|secret|password|api[-_]?key)/i.test(name))continue;
+    if(/(authorization|cookie|token|secret|password|credential|session|private[-_]?key|api[-_]?key)/i.test(name))continue;
     parts.push('-H '+shellQuote(`${name}: ${value}`))
   }
   let body=null;
