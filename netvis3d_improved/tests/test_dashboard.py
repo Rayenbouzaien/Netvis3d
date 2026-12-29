@@ -38,3 +38,13 @@ def test_dashboard_supports_error_filter_pause_and_safe_curl_export():
     assert "function buildCurlCommand(frame)" in html
     assert "function redactJson(value)" in html
     assert "Authorization, cookies, API keys and non-JSON bodies are omitted" in html
+
+
+
+def test_dashboard_keeps_filtered_frames_for_later_filter_changes():
+    html = DASHBOARD.read_text(encoding="utf-8")
+    add_frame = html.split("function addFrame(f){", 1)[1].split("function rowPassesFilter", 1)[0]
+    render_frame = html.split("function prependRow(f){", 1)[1].split("function rebuildTable", 1)[0]
+    assert "allRows.unshift(f.id)" in add_frame
+    assert "if(rowPassesFilter(f))prependRow(f)" in add_frame
+    assert "allRows.unshift" not in render_frame
