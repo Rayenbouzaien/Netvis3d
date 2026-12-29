@@ -377,8 +377,8 @@ function connect(){
   ws.onclose=(e)=>{
     if(e.code===4001){
       setStatus('SESSION EXPIRED',false);
-      renewBrowserSession().then(ok=>{
-        if(ok){toast('Browser session renewed','ok');connect()}
+      renewBrowserSession().then(expiresIn=>{
+        if(expiresIn){scheduleSessionRenewal(true,expiresIn);toast('Browser session renewed','ok');connect()}
         else{setStatus('AUTH REQUIRED',false);toast('Authentication required to reconnect','err')}
       });
       return
@@ -397,18 +397,23 @@ async function renewBrowserSession(){
     if(!supplied)return false;
     response=await fetch('/api/session',{method:'POST',headers:{'X-API-Key':supplied}})
   }
-  if(!response.ok)return false;
+  if(!response.ok)return null;
+  const result=await response.json();
   if(ws&&ws.readyState===WebSocket.OPEN)ws.close(4000,'Session renewed');
-  return true
+  return Number(result.expires_in)||600
 }
 
-function scheduleSessionRenewal(authEnabled){
-  if(sessionRenewTimer)clearInterval(sessionRenewTimer);
-  if(authEnabled)sessionRenewTimer=setInterval(()=>{
-    renewBrowserSession().then(ok=>{
-      if(!ok)toast('Session renewal failed; reconnect may require authentication','err')
-    })
-  },7*60*1000)
+function scheduleSessionRenewal(authEnabled,expiresIn){
+  if(sessionRenewTimer)clearTimeout(sessionRenewTimer);
+  if(authEnabled){
+    const remaining=Number(expiresIn)||600;
+    const delay=Math.max(10000,Math.floor(remaining*0.7*1000));
+    sessionRenewTimer=setTimeout(async()=>{
+      const renewedFor=await renewBrowserSession();
+      if(renewedFor)scheduleSessionRenewal(true,renewedFor);
+      else toast('Session renewal failed; reconnect may require authentication','err')
+    },delay)
+  }
 }
 
 function handleIncomingFrame(frame){
@@ -440,7 +445,7 @@ async function initializeDashboard(){
   document.getElementById('capture-interface').disabled=false;
   document.getElementById('btn-demo').disabled=false;
   updateCaptureState(!!s.capture_running,s.capture_running?'Live capture running':'Live capture stopped');
-  scheduleSessionRenewal(!!s.auth_enabled);
+  scheduleSessionRenewal(!!s.auth_enabled,s.session_expires_in);
   if(s.interfaces?.[0])document.getElementById('iface-label').textContent=s.interfaces[0];
   const a=document.getElementById('sb-auth');
   a.textContent=s.auth_enabled?'🔒 session auth':'auth off';
