@@ -441,6 +441,7 @@ async def get_stats():
     return {
         **frame_stats,
         "capture_stats": sniffer.stats,
+        "capture_running": sniffer.running,
         "interfaces":    list_interfaces(),
         "auth_enabled":  bool(settings.api_token),
     }
@@ -450,6 +451,21 @@ async def get_stats():
 async def get_interfaces():
     """List available network interfaces."""
     return {"interfaces": list_interfaces()}
+
+
+@app.post("/api/demo", dependencies=[Depends(_verify_token)])
+async def load_demo_data():
+    """Load the built-in HTTP/JSON-RPC sample traffic into the live dashboard."""
+    from tools.replay import DEMO_EXCHANGES, process_exchange
+
+    injected = 0
+    for exchange in DEMO_EXCHANGES:
+        frame = process_exchange(exchange, frame_id=store.next_id())
+        if frame is None:
+            continue
+        store.add(frame)
+        injected += 1
+    return {"status": "ok", "frames_injected": injected}
 
 
 @app.post("/api/capture/stop", dependencies=[Depends(_verify_token)])

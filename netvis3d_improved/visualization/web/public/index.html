@@ -59,6 +59,9 @@ aside{background:var(--bg1);border-right:1px solid var(--border);display:flex;fl
 .aside-title::after{content:'';flex:1;height:1px;background:var(--border)}
 #network-graph{width:100%;height:150px;border:1px solid var(--border);background:var(--bg2);overflow:hidden}
 #network-graph canvas{display:block}
+#capture-interface{width:100%;padding:7px;background:var(--bg2);color:var(--text0);border:1px solid var(--border2);font:10px var(--font-mono);margin:4px 0}
+#capture-status{font-size:9px;color:var(--text2);margin:4px 0}
+.btn:disabled{opacity:.35;cursor:not-allowed}
 .proto-row{display:grid;grid-template-columns:52px 1fr 36px;align-items:center;gap:6px;margin-bottom:7px}
 .proto-label{font-size:10px;font-weight:600;letter-spacing:.5px}
 .proto-bar-wrap{height:3px;background:var(--bg3);border-radius:2px;overflow:hidden}
@@ -175,6 +178,18 @@ pre.json-block::-webkit-scrollbar-thumb{background:var(--border2)}
 <div id="main">
 <aside>
   <div class="aside-section">
+    <div class="aside-title">Live Capture</div>
+    <select id="capture-interface" aria-label="Capture interface" disabled>
+      <option value="">Auto-detect interface</option>
+    </select>
+    <div class="filter-chips">
+      <button class="btn btn-cyan" id="btn-start" disabled>▶ Start</button>
+      <button class="btn btn-pink" id="btn-stop" disabled>■ Stop</button>
+    </div>
+    <div id="capture-status">Checking capture state…</div>
+    <button class="btn btn-cyan" id="btn-demo" disabled>Load Demo Traffic</button>
+  </div>
+  <div class="aside-section">
     <div class="aside-title">Activity</div>
     <div id="network-graph" aria-label="Live three-dimensional network topology"></div>
     <div style="font-size:9px;color:var(--text2);margin-top:5px">Select a node to filter traffic by host</div>
@@ -237,8 +252,8 @@ pre.json-block::-webkit-scrollbar-thumb{background:var(--border2)}
   <div id="frame-table-wrap">
     <div id="empty">
       <div class="big">◎</div>
-      <div class="msg">Waiting for packets…</div>
-      <div class="sub">Sniffer must run with administrator / root privileges</div>
+      <div class="msg">Waiting for network traffic…</div>
+      <div class="sub">Start live capture, load demo traffic, or import a PCAP. HTTPS application data remains encrypted.</div>
     </div>
     <table id="frame-table" style="display:none">
       <thead><tr>
@@ -392,6 +407,10 @@ async function initializeDashboard(){
   }
   if(!response.ok){setStatus('API UNAVAILABLE',false);toast('Unable to load API status','err');return}
   const s=await response.json();
+  populateCaptureInterfaces(s.interfaces||[]);
+  document.getElementById('capture-interface').disabled=false;
+  document.getElementById('btn-demo').disabled=false;
+  updateCaptureState(!!s.capture_running,s.capture_running?'Live capture running':'Live capture stopped');
   if(s.interfaces?.[0])document.getElementById('iface-label').textContent=s.interfaces[0];
   const a=document.getElementById('sb-auth');
   a.textContent=s.auth_enabled?'🔒 session auth':'auth off';
@@ -400,6 +419,52 @@ async function initializeDashboard(){
 }
 initializeNetworkGraph();
 initializeDashboard();
+
+
+function populateCaptureInterfaces(interfaces){
+  const select=document.getElementById('capture-interface');
+  select.innerHTML='';
+  const automatic=document.createElement('option');automatic.value='';automatic.textContent='Auto-detect interface';select.appendChild(automatic);
+  for(const name of interfaces){
+    const option=document.createElement('option');option.value=name;option.textContent=name;select.appendChild(option)
+  }
+}
+
+function updateCaptureState(running,message){
+  document.getElementById('btn-start').disabled=running;
+  document.getElementById('btn-stop').disabled=!running;
+  document.getElementById('capture-status').textContent=message||(running?'Live capture running':'Live capture stopped')
+}
+
+async function startLiveCapture(){
+  const iface=document.getElementById('capture-interface').value;
+  const endpoint='/api/capture/start'+(iface?'?iface='+encodeURIComponent(iface):'');
+  try{
+    const response=await fetch(endpoint,{method:'POST'});const result=await response.json();
+    if(!response.ok)throw new Error(result.detail||'Capture start failed');
+    updateCaptureState(true,iface?'Capturing on '+iface:'Capturing on auto-detected interface');
+    document.getElementById('iface-label').textContent=iface||'auto-detect';
+    toast('Live capture started','ok')
+  }catch(err){updateCaptureState(false,err.message);toast(err.message,'err')}
+}
+
+async function stopLiveCapture(){
+  try{
+    const response=await fetch('/api/capture/stop',{method:'POST'});const result=await response.json();
+    if(!response.ok)throw new Error(result.detail||'Capture stop failed');
+    updateCaptureState(false,'Live capture stopped');toast('Live capture stopped')
+  }catch(err){toast(err.message,'err')}
+}
+
+async function loadDemoTraffic(){
+  const button=document.getElementById('btn-demo');button.disabled=true;
+  try{
+    const response=await fetch('/api/demo',{method:'POST'});const result=await response.json();
+    if(!response.ok)throw new Error(result.detail||'Demo load failed');
+    toast(`Loaded ${result.frames_injected} demo frames`,'ok')
+  }catch(err){toast(err.message,'err')}
+  finally{button.disabled=false}
+}
 
 function addFrame(f){
   frameCache[f.id]=f;allRows.unshift(f.id);rateCount++;stats.total++;
@@ -605,6 +670,9 @@ document.getElementById('btn-clear').onclick=()=>{
   document.getElementById('tbody').innerHTML='';document.getElementById('frame-table').style.display='none';
   document.getElementById('empty').style.display='';updateHeaderStats();updateProtoBars();updateStatusBar();toast('Frames cleared')
 };
+document.getElementById('btn-start').onclick=startLiveCapture;
+document.getElementById('btn-stop').onclick=stopLiveCapture;
+document.getElementById('btn-demo').onclick=loadDemoTraffic;
 document.getElementById('btn-import').onclick=()=>document.getElementById('pcap-file').click();
 document.getElementById('pcap-file').onchange=async(ev)=>{
   const file=ev.target.files?.[0];if(!file)return;

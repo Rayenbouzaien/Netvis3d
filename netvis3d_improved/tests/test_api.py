@@ -169,7 +169,7 @@ class TestGetStats:
 
     def test_has_required_keys(self, client):
         data = client.get("/api/stats").json()
-        for key in ("total", "by_proto", "by_method", "by_status", "capture_stats", "interfaces", "auth_enabled"):
+        for key in ("total", "by_proto", "by_method", "by_status", "capture_stats", "capture_running", "interfaces", "auth_enabled"):
             assert key in data, f"Missing key: {key}"
 
     def test_total_matches_store(self, client):
@@ -497,3 +497,22 @@ class TestOfflinePcapPipeline:
             files={"file": ("capture.pcap", b"not-a-pcap", "application/octet-stream")},
         )
         assert response.status_code == 400
+
+
+
+class TestDemoEndpoint:
+    def test_loads_builtin_demo_frames_with_unique_ids(self, client):
+        response = client.post("/api/demo")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "ok"
+        assert data["frames_injected"] >= 10
+
+        frames = client.get("/api/frames?limit=100").json()
+        ids = [frame["id"] for frame in frames]
+        assert len(ids) == len(set(ids))
+        assert max(ids) > 2
+
+    def test_demo_endpoint_requires_authentication(self, auth_client):
+        response = auth_client.post("/api/demo")
+        assert response.status_code == 401

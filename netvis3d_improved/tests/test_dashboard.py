@@ -56,3 +56,23 @@ def test_dashboard_rebuilds_empty_state_after_filter_changes():
     rebuild = html.split("function rebuildTable(){", 1)[1].split("function updateHeaderStats", 1)[0]
     assert "const visibleRows=allRows.filter" in rebuild
     assert "No frames match current filters" in rebuild
+
+
+
+def test_dashboard_exposes_live_capture_and_demo_controls():
+    html = DASHBOARD.read_text(encoding="utf-8")
+    assert 'id="capture-interface"' in html
+    assert 'id="btn-start"' in html
+    assert 'id="btn-stop"' in html
+    assert 'id="btn-demo"' in html
+    assert "function startLiveCapture()" in html
+    assert "function stopLiveCapture()" in html
+    assert "function loadDemoTraffic()" in html
+    assert "HTTPS application data remains encrypted" in html
+
+
+def test_capture_controls_wait_for_authenticated_dashboard_state():
+    html = DASHBOARD.read_text(encoding="utf-8")
+    assert 'id="capture-interface" aria-label="Capture interface" disabled' in html
+    assert "s.capture_running" in html
+    assert "populateCaptureInterfaces(s.interfaces||[])" in html

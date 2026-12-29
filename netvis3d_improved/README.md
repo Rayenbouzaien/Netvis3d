@@ -14,7 +14,7 @@ A powerful, real-time network packet analysis and visualization platform with an
 - **TCP Stream Reassembly**: Intelligent PDU extraction from fragmented TCP segments
 - **Demo Mode**: Built-in replay tool with 13 pre-recorded HTTP/JSON-RPC exchanges
 - **Offline Capture Import**: Upload bounded PCAP/PCAPNG files and replay TCP traffic through the same reassembly and dissection pipeline
-- **Dashboard Controls**: Pause/resume the display without stopping capture, filter HTTP/RPC errors, and copy a redacted cURL reproduction for HTTP requests
+- **Dashboard Controls**: Select a capture interface and start/stop live capture, load demo traffic, pause/resume the display, filter HTTP/RPC errors, and copy a redacted cURL reproduction for HTTP requests
 - **RESTful API**: REST interface with header authentication and short-lived browser sessions
 - **WebSocket Support**: Real-time frame streaming to connected clients
 - **Cross-Platform**: Runs on Windows (Npcap), macOS, and Linux
@@ -73,9 +73,10 @@ You should see:
 ### 4. Populate Dashboard (Demo)
 
 **Option A: Live Packet Capture**
-- Run the launcher with the required capture permissions.
-- Generate authorized network traffic (browse websites, API calls)
-- Frames appear in dashboard in real-time
+- Start the launcher with the required capture permissions.
+- In the dashboard, select a network interface or keep **Auto-detect interface**, then select **Start**.
+- Use **Stop** to end capture; select another interface before starting again.
+- Generate authorized network traffic (browse websites, API calls); frames appear in real-time.
 
 **Option B: Import an Offline Capture**
 - In the dashboard, select **Import PCAP / PCAPNG** and choose a `.pcap` or `.pcapng` file.
@@ -83,7 +84,10 @@ You should see:
 - Parsed frames are added to the live dashboard without starting or stopping live capture.
 - Only protocols supported by the current dissectors are displayed; HTTPS application data remains encrypted.
 
-**Option C: Inject Demo Data**
+**Option C: Load Demo Traffic**
+- Select **Load Demo Traffic** in the dashboard to inject the built-in HTTP/JSON-RPC sample frames without live capture.
+
+**Option D: Inject Demo Data**
 ```bash
 .venv/Scripts/python.exe -m tools.replay --url http://localhost:8000
 ```
@@ -164,6 +168,13 @@ Get network statistics and system status.
 #### `GET /api/interfaces`
 List available network interfaces for capture.
 
+
+#### `POST /api/demo`
+Inject the built-in HTTP/JSON-RPC demo frames into the current in-memory store. This endpoint is authenticated when API token authentication is enabled.
+
+```bash
+curl -X POST http://localhost:8000/api/demo -H "X-API-Key: your-secret-token-here"
+```
 
 #### `POST /api/capture/import`
 Import an offline capture using multipart form data. Supported extensions are `.pcap` and `.pcapng`.
