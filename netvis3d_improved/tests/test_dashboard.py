@@ -27,3 +27,14 @@ def test_dashboard_has_webgl_fallback():
     html = DASHBOARD.read_text(encoding="utf-8")
     assert "3D graph unavailable" in html
     assert "3D graph could not initialize" in html
+
+
+
+def test_dashboard_supports_error_filter_pause_and_safe_curl_export():
+    html = DASHBOARD.read_text(encoding="utf-8")
+    assert 'data-filter="errors" data-val="only"' in html
+    assert 'id="btn-pause"' in html
+    assert "MAX_PAUSED_FRAMES=1000" in html
+    assert "function buildCurlCommand(frame)" in html
+    assert "function redactJson(value)" in html
+    assert "Authorization, cookies, API keys and non-JSON bodies are omitted" in html
