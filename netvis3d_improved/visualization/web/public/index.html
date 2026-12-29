@@ -515,7 +515,7 @@ function buildCurlCommand(frame){
   if(!request)return null;
   const fallbackHost=frame.dst_ip.includes(':')?`[${frame.dst_ip}]`:frame.dst_ip;
   let host=request.host||fallbackHost;
-  if(frame.dst_port&&frame.dst_port!==80&&!/:\\d+$/.test(host))host+=`:${frame.dst_port}`;
+  if(frame.dst_port&&frame.dst_port!==80&&!/:\d+$/.test(host))host+=`:${frame.dst_port}`;
   const uri=request.uri||'/';
   const isAbsolute=uri.startsWith('http://')||uri.startsWith('https://');
   const url=isAbsolute?uri:`http://${host}${uri.startsWith('/')?'':'/'}${uri}`;
