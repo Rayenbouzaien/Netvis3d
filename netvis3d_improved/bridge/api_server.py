@@ -452,15 +452,20 @@ async def import_capture(file: UploadFile = File(...)):
 
 
 @app.get("/api/stats", dependencies=[Depends(_verify_token)])
-async def get_stats():
+async def get_stats(request: Request):
     """
     Return capture statistics and protocol breakdown.
     FIX (was bug M2): stats are maintained incrementally in FrameStore.add()
     — this endpoint is now O(1) regardless of buffer size.
     """
     frame_stats = store.get_stats()
+    session_expires_in = None
+    session_cookie = request.cookies.get(SESSION_COOKIE)
+    if _valid_session(session_cookie):
+        session_expires_in = max(0, int(session_cookie.split(".", 1)[0]) - int(time.time()))
     return {
         **frame_stats,
+        "session_expires_in": session_expires_in,
         "capture_stats": sniffer.stats,
         "capture_running": sniffer.running,
         "interfaces":    list_interfaces(),
