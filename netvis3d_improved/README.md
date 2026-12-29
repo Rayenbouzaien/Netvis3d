@@ -80,9 +80,6 @@ You should see:
 **Option B: Import an Offline Capture**
 - In the dashboard, select **Import PCAP / PCAPNG** and choose a `.pcap` or `.pcapng` file.
 - Uploads are limited to 50 MiB and processing to 250,000 packets per import.
-- **Pause View** pauses rendering only; live capture continues and the browser buffers up to 1,000 recent frames. Older buffered frames are discarded if that limit is exceeded.
-- **Errors Only** filters HTTP 4xx/5xx responses and JSON-RPC errors.
-- **Copy redacted cURL** omits authorization, cookies, API keys, token/password headers, and non-JSON request bodies. JSON body keys that look sensitive are replaced with `[REDACTED]`.
 - Parsed frames are added to the live dashboard without starting or stopping live capture.
 - Only protocols supported by the current dissectors are displayed; HTTPS application data remains encrypted.
 
@@ -92,6 +89,12 @@ You should see:
 ```
 - Injects 13 pre-recorded HTTP/JSON-RPC exchanges
 - Useful for testing without live traffic
+
+### Dashboard controls
+
+- **Pause View** pauses rendering only; live capture continues and the browser buffers up to 1,000 recent frames. Older buffered frames are discarded if that limit is exceeded.
+- **Errors Only** filters HTTP 4xx/5xx responses and JSON-RPC errors.
+- **Copy redacted cURL** omits authorization, cookies, API keys, token/password headers, and non-JSON request bodies. JSON body keys that look sensitive are replaced with `[REDACTED]`.
 
 ## 📚 API Reference
 
