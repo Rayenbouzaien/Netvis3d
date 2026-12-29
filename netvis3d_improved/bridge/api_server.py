@@ -9,10 +9,13 @@ import ipaddress
 import json
 import threading
 import time
+import os
+import tempfile
+from pathlib import Path
 from typing import Optional
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query, HTTPException, Security, Depends, Request, Response
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query, HTTPException, Security, Depends, Request, Response, UploadFile, File
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from fastapi.staticfiles import StaticFiles
@@ -35,6 +38,8 @@ _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 SESSION_COOKIE = "netvis3d_session"
 SESSION_TTL_SECONDS = 600
 MAX_INJECT_BODY_BYTES = 256 * 1024
+MAX_PCAP_UPLOAD_BYTES = 50 * 1024 * 1024
+MAX_PCAP_PACKETS = 250_000
 
 
 def _session_signature(expires_at: str) -> str:
@@ -154,6 +159,38 @@ class ConnectionManager:
 store   = FrameStore(maxlen=settings.max_frames_in_memory)
 sniffer = Sniffer(store)
 manager = ConnectionManager()
+
+
+def _process_pcap_file(path: str, target_store: FrameStore) -> dict:
+    """Parse a bounded PCAP/PCAPNG file offline, then atomically publish frames."""
+    from scapy.utils import PcapReader, PcapNgReader
+    from capture.sniffer import PacketProcessor
+
+    reader_type = PcapNgReader if Path(path).suffix.lower() == ".pcapng" else PcapReader
+    staging_store = FrameStore(maxlen=MAX_PCAP_PACKETS)
+    processor = PacketProcessor(staging_store)
+    packet_count = 0
+    truncated = False
+
+    with reader_type(path) as reader:
+        for packet in reader:
+            if packet_count >= MAX_PCAP_PACKETS:
+                truncated = True
+                break
+            packet_count += 1
+            processor.process(packet)
+
+    parsed_frames = staging_store.all()
+    for frame in parsed_frames:
+        frame.id = target_store.next_id()
+        target_store.add(frame)
+
+    return {
+        "status": "ok",
+        "packets_read": packet_count,
+        "frames_parsed": len(parsed_frames),
+        "truncated": truncated,
+    }
 
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────
@@ -356,6 +393,41 @@ async def inject_frame(request: Request):
         raise
     except (ValueError, TypeError, ValidationError, json.JSONDecodeError):
         raise HTTPException(status_code=400, detail="Invalid frame data.")
+
+
+@app.post("/api/capture/import", dependencies=[Depends(_verify_token)])
+async def import_capture(file: UploadFile = File(...)):
+    """Import a bounded PCAP/PCAPNG file without starting live capture."""
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in {".pcap", ".pcapng"}:
+        raise HTTPException(status_code=415, detail="Upload a .pcap or .pcapng file.")
+
+    temp_path = None
+    size = 0
+    try:
+        with tempfile.NamedTemporaryFile(prefix="netvis3d-", suffix=suffix, delete=False) as temp:
+            temp_path = temp.name
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_PCAP_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="Capture file exceeds the 50 MiB limit.")
+                temp.write(chunk)
+
+        if size == 0:
+            raise HTTPException(status_code=400, detail="Capture file is empty.")
+
+        try:
+            result = await asyncio.to_thread(_process_pcap_file, temp_path, store)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Capture file could not be parsed.") from exc
+        return result
+    finally:
+        await file.close()
+        if temp_path and os.path.exists(temp_path):
+            os.unlink(temp_path)
 
 
 @app.get("/api/stats", dependencies=[Depends(_verify_token)])

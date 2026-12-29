@@ -228,6 +228,12 @@ pre.json-block::-webkit-scrollbar-thumb{background:var(--border2)}
       </div>
     </div>
   </div>
+  <div class="aside-section">
+    <div class="aside-title">Offline Capture</div>
+    <input type="file" id="pcap-file" accept=".pcap,.pcapng" style="display:none">
+    <button class="btn btn-cyan" id="btn-import">↑ Import PCAP / PCAPNG</button>
+    <div id="pcap-status" style="font-size:9px;color:var(--text2);margin-top:4px">Max 50 MiB · HTTP/TCP payloads</div>
+  </div>
   <div class="aside-section" style="margin-top:auto;border-top:1px solid var(--border);border-bottom:none">
     <button class="btn btn-pink" id="btn-clear">⌫ Clear Frames</button>
     <button class="btn btn-cyan" id="btn-export">↓ Export JSON</button>
@@ -427,6 +433,21 @@ document.getElementById('btn-clear').onclick=()=>{
   frameCache={};allRows=[];stats={total:0,http:0,rpc:0,rest:0,tcp:0};
   document.getElementById('tbody').innerHTML='';document.getElementById('frame-table').style.display='none';
   document.getElementById('empty').style.display='';updateHeaderStats();updateProtoBars();updateStatusBar();toast('Frames cleared')
+};
+document.getElementById('btn-import').onclick=()=>document.getElementById('pcap-file').click();
+document.getElementById('pcap-file').onchange=async(ev)=>{
+  const file=ev.target.files?.[0];if(!file)return;
+  const status=document.getElementById('pcap-status');
+  status.textContent='Importing '+file.name+'…';
+  const form=new FormData();form.append('file',file);
+  try{
+    const response=await fetch('/api/capture/import',{method:'POST',body:form});
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.detail||'Import failed');
+    status.textContent=`${result.frames_parsed} frames from ${result.packets_read} packets${result.truncated?' (packet limit reached)':''}`;
+    toast(`Imported ${result.frames_parsed} frames from PCAP`,'ok');
+  }catch(err){status.textContent=err.message;toast(err.message,'err')}
+  finally{ev.target.value=''}
 };
 document.getElementById('btn-export').onclick=()=>{
   const data=allRows.map(id=>frameCache[id]).filter(Boolean);

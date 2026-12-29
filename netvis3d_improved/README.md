@@ -4,7 +4,7 @@ A powerful, real-time network packet analysis and visualization platform with an
 
 ![Status](https://img.shields.io/badge/status-stable-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![License](https://img.shields.io/badge/license-not%20declared-lightgrey)
+![License](https://img.shields.io/badge/license-MIT-green)
 
 ## 🎯 Features
 
@@ -13,6 +13,7 @@ A powerful, real-time network packet analysis and visualization platform with an
 - **Interactive 3D Dashboard**: WebGL-based network visualization with live frame streaming
 - **TCP Stream Reassembly**: Intelligent PDU extraction from fragmented TCP segments
 - **Demo Mode**: Built-in replay tool with 13 pre-recorded HTTP/JSON-RPC exchanges
+- **Offline Capture Import**: Upload bounded PCAP/PCAPNG files and replay TCP traffic through the same reassembly and dissection pipeline
 - **RESTful API**: REST interface with header authentication and short-lived browser sessions
 - **WebSocket Support**: Real-time frame streaming to connected clients
 - **Cross-Platform**: Runs on Windows (Npcap), macOS, and Linux
@@ -73,7 +74,13 @@ You should see:
 - Generate authorized network traffic (browse websites, API calls)
 - Frames appear in dashboard in real-time
 
-**Option B: Inject Demo Data**
+**Option B: Import an Offline Capture**
+- In the dashboard, select **Import PCAP / PCAPNG** and choose a `.pcap` or `.pcapng` file.
+- Uploads are limited to 50 MiB and processing to 250,000 packets per import.
+- Parsed frames are added to the live dashboard without starting or stopping live capture.
+- Only protocols supported by the current dissectors are displayed; HTTPS application data remains encrypted.
+
+**Option C: Inject Demo Data**
 ```bash
 .venv/Scripts/python.exe -m tools.replay --url http://localhost:8000
 ```
@@ -147,6 +154,19 @@ Get network statistics and system status.
 
 #### `GET /api/interfaces`
 List available network interfaces for capture.
+
+
+#### `POST /api/capture/import`
+Import an offline capture using multipart form data. Supported extensions are `.pcap` and `.pcapng`.
+
+**Limits:** 50 MiB per upload and 250,000 packets processed per import. The response reports `packets_read`, `frames_parsed`, and whether processing was truncated. Import uses the normal TCP reassembly and protocol-dissection pipeline and does not alter live capture state.
+
+```bash
+curl -X POST http://localhost:8000/api/capture/import \
+  -H "X-API-Key: your-secret-token-here" \
+  -F "file=@capture.pcap"
+```
+
 
 #### `POST /api/inject`
 Inject pre-formatted frames into the store (useful for testing/demo). Requests are limited to 256 KiB and validated against a strict top-level schema; unknown fields are rejected.
@@ -414,6 +434,7 @@ API server restricts cross-origin requests to configured host (default: `http://
 ## 📦 Dependencies
 
 Core libraries:
+- **python-multipart** - Multipart PCAP/PCAPNG upload handling
 - **FastAPI** 0.136.3 - REST API framework
 - **Uvicorn** 0.48.0 - ASGI server
 - **Scapy** 2.7.0 - Packet dissection
@@ -445,7 +466,7 @@ python start.py
 
 ## 📄 License
 
-No license file is currently published. The MIT badge/claim was removed because a license must not be asserted without the corresponding license text and confirmed ownership. Add a license only after the project owner confirms the intended terms.
+This project is distributed under the [MIT License](../LICENSE).
 
 ## 🤝 Contributing
 
