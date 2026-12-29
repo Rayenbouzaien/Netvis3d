@@ -561,7 +561,8 @@ def test_dashboard_uses_one_shared_frame_row_renderer():
 
 
 def test_root_reports_missing_dashboard_assets_without_duplicate_ui(client, tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+    from bridge import api_server
+    monkeypatch.setattr(api_server, "DASHBOARD_FILE", tmp_path / "missing-index.html")
     response = client.get("/")
     assert response.status_code == 503
     assert "Dashboard assets are missing" in response.text
