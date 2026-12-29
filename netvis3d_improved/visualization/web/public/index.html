@@ -407,7 +407,7 @@ function scheduleSessionRenewal(authEnabled,expiresIn){
   if(sessionRenewTimer)clearTimeout(sessionRenewTimer);
   if(authEnabled){
     const remaining=Number(expiresIn)||600;
-    const delay=Math.max(10000,Math.floor(remaining*0.7*1000));
+    const delay=Math.max(100,Math.floor(Math.min(remaining*0.7,Math.max(0.1,remaining-1))*1000));
     sessionRenewTimer=setTimeout(async()=>{
       const renewedFor=await renewBrowserSession();
       if(renewedFor)scheduleSessionRenewal(true,renewedFor);
