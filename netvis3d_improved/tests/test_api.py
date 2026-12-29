@@ -452,7 +452,7 @@ class TestOfflinePcapPipeline:
         from capture.sniffer import FrameStore
         from bridge.api_server import _process_pcap_file
 
-        payload = b"GET /offline HTTP/1.1\\r\\nHost: pcap.example\\r\\n\\r\\n"
+        payload = b"GET /offline HTTP/1.1\r\nHost: pcap.example\r\n\r\n"
         split = 19
         first = IP(src="192.0.2.10", dst="192.0.2.20") / TCP(
             sport=49152, dport=80, flags="PA", seq=100
