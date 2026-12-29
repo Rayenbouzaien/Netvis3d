@@ -104,6 +104,12 @@ You should see:
 
 ### Core Endpoints
 
+#### `POST /api/session/renew`
+Renew a currently valid browser session cookie without resending the API token. Returns `401` when the session has already expired; authenticate again through `POST /api/session`.
+
+#### `GET /api/stats`
+Includes `capture_running` and `session_expires_in` (seconds remaining for a valid browser session; `null` when no browser session is active).
+
 #### `GET /api/frames`
 Retrieve captured network frames.
 
@@ -435,6 +441,7 @@ API_TOKEN=<at-least-32-character-random-token>
 
 - API clients send the token in the `X-API-Key` request header.
 - The dashboard prompts for the token and exchanges it for a 10-minute, `HttpOnly`, `SameSite=Strict` browser-session cookie.
+- While the dashboard is open, it renews a still-valid session before expiry and reconnects the WebSocket with the refreshed cookie. If the session has already expired, the dashboard prompts for the token again.
 - WebSocket authentication uses that cookie. Reusable API tokens are not accepted in URL query strings.
 - The demo replay tool reads `API_TOKEN` from the project `.env` and sends it as a request header.
 - Non-loopback binds require a token of at least 32 characters. Use TLS/WSS and network restrictions for remote access; do not expose the development server directly to the public internet.
