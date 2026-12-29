@@ -107,6 +107,10 @@ class FrameStore:
         self._callbacks: list[Callable[[NetworkFrame], Awaitable[None]]]  = []
         self._loop:      Optional[asyncio.AbstractEventLoop]               = None
         self._stats:     _FrameStats                                       = _FrameStats()
+        self._pending_requests: dict[tuple, deque[NetworkFrame]] = {}
+        self._max_pending_per_flow = 64
+        self._max_pending_flows = 4096
+        self._transaction_ttl_seconds = 120.0
 
     # ── Event loop integration ────────────────────────────────────────────
 
@@ -119,9 +123,86 @@ class FrameStore:
 
     # ── Write ─────────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _flow_key(frame: NetworkFrame) -> tuple:
+        return (frame.src_ip, frame.src_port, frame.dst_ip, frame.dst_port, frame.app_protocol)
+
+    def _correlate(self, frame: NetworkFrame) -> None:
+        """Pair application requests and responses on a reversed TCP 4-tuple.
+
+        HTTP uses FIFO ordering (including pipelined keep-alive exchanges).
+        JSON-RPC additionally matches the response ID, allowing out-of-order
+        replies on a multiplexed connection.
+        """
+        if frame.direction not in ("request", "response"):
+            return
+        is_request = frame.direction == "request"
+        is_rpc = frame.jsonrpc_request is not None or frame.jsonrpc_response is not None
+        if is_rpc and is_request and frame.jsonrpc_request.id is None:
+            # JSON-RPC notifications have no response by definition.
+            frame.transaction_state = "unmatched"
+            return
+
+        key = self._flow_key(frame)
+        if is_request:
+            if key not in self._pending_requests and len(self._pending_requests) >= self._max_pending_flows:
+                oldest_key = next(iter(self._pending_requests))
+                expired_queue = self._pending_requests.pop(oldest_key)
+                for expired in expired_queue:
+                    expired.transaction_state = "unmatched"
+            queue = self._pending_requests.setdefault(key, deque())
+            while queue and (frame.ts - queue[0].ts) > self._transaction_ttl_seconds:
+                expired = queue.popleft()
+                expired.transaction_state = "unmatched"
+            while len(queue) >= self._max_pending_per_flow:
+                expired = queue.popleft()
+                expired.transaction_state = "unmatched"
+            frame.transaction_state = "pending"
+            queue.append(frame)
+            return
+
+        reverse_key = (frame.dst_ip, frame.dst_port, frame.src_ip, frame.src_port, frame.app_protocol)
+        queue = self._pending_requests.get(reverse_key)
+        if not queue:
+            frame.transaction_state = "unmatched"
+            return
+        while queue and (frame.ts - queue[0].ts) > self._transaction_ttl_seconds:
+            expired = queue.popleft()
+            expired.transaction_state = "unmatched"
+        if not queue:
+            self._pending_requests.pop(reverse_key, None)
+            frame.transaction_state = "unmatched"
+            return
+
+        match_index = None
+        if is_rpc:
+            response_id = frame.jsonrpc_response.id if frame.jsonrpc_response else None
+            for index, request in enumerate(queue):
+                if request.jsonrpc_request and request.jsonrpc_request.id == response_id:
+                    match_index = index
+                    break
+        else:
+            match_index = 0
+
+        if match_index is None:
+            frame.transaction_state = "unmatched"
+            return
+        request = queue[match_index]
+        del queue[match_index]
+        if not queue:
+            self._pending_requests.pop(reverse_key, None)
+        latency = max(0.0, (frame.ts - request.ts) * 1000.0)
+        request.related_frame_id = frame.id
+        request.latency_ms = latency
+        request.transaction_state = "matched"
+        frame.related_frame_id = request.id
+        frame.latency_ms = latency
+        frame.transaction_state = "matched"
+
     def add(self, frame: NetworkFrame) -> None:
-        """Add a frame, update incremental stats, and fire async callbacks."""
+        """Add a frame, correlate transactions, update stats, and notify clients."""
         with self._lock:
+            self._correlate(frame)
             self._buf.append(frame)
             self._counter = max(self._counter, frame.id)
             self._stats.update(frame)   # O(1) — no full-scan needed

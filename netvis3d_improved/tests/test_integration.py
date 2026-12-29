@@ -10,7 +10,7 @@ import time
 import threading
 import pytest
 
-from capture.models import NetworkFrame, AppProtocol
+from capture.models import NetworkFrame, AppProtocol, HTTPRequest, HTTPResponse, JSONRPCRequest, JSONRPCResponse
 from capture.pipeline import dissect_frame
 from capture.sniffer import FrameStore, Sniffer
 from capture.tcp_reassembler import TCPReassembler
@@ -223,3 +223,98 @@ class TestFrameStoreConcurrency:
             t.join()
 
         assert len(ids) == len(set(ids)), "next_id() must never return duplicates"
+
+
+
+# ── Request/response transaction correlation ──────────────────────────────────
+
+class TestTransactionCorrelation:
+    def _frame(self, *, frame_id, ts, src_ip, src_port, dst_ip, dst_port,
+               direction, protocol=AppProtocol.HTTP, rpc_id=None, status=200):
+        kwargs = {}
+        if direction == "request" and protocol == AppProtocol.HTTP:
+            kwargs["http_request"] = HTTPRequest(method="GET", uri="/resource")
+        elif direction == "response" and protocol == AppProtocol.HTTP:
+            kwargs["http_response"] = HTTPResponse(status_code=status, status_text="OK")
+        elif direction == "request" and protocol == AppProtocol.JSON_RPC:
+            kwargs["jsonrpc_request"] = JSONRPCRequest(method="eth_chainId", id=rpc_id)
+        elif direction == "response" and protocol == AppProtocol.JSON_RPC:
+            kwargs["jsonrpc_response"] = JSONRPCResponse(result="0x1", id=rpc_id)
+        return NetworkFrame(
+            id=frame_id, ts=ts, src_ip=src_ip, src_port=src_port,
+            dst_ip=dst_ip, dst_port=dst_port, app_protocol=protocol,
+            direction=direction, **kwargs,
+        )
+
+    def test_http_request_response_pair_records_latency_both_ways(self):
+        store = FrameStore()
+        request = self._frame(
+            frame_id=1, ts=100.0, src_ip="10.0.0.1", src_port=51000,
+            dst_ip="10.0.0.2", dst_port=80, direction="request",
+        )
+        response = self._frame(
+            frame_id=2, ts=100.025, src_ip="10.0.0.2", src_port=80,
+            dst_ip="10.0.0.1", dst_port=51000, direction="response",
+        )
+
+        store.add(request)
+        assert request.transaction_state == "pending"
+        store.add(response)
+
+        assert request.transaction_state == response.transaction_state == "matched"
+        assert request.related_frame_id == response.id
+        assert response.related_frame_id == request.id
+        assert request.latency_ms == pytest.approx(25.0)
+        assert response.latency_ms == pytest.approx(25.0)
+
+    def test_jsonrpc_responses_match_by_id_not_fifo(self):
+        store = FrameStore()
+        first = self._frame(
+            frame_id=1, ts=100.0, src_ip="10.0.0.1", src_port=51000,
+            dst_ip="10.0.0.2", dst_port=8545, direction="request",
+            protocol=AppProtocol.JSON_RPC, rpc_id=1,
+        )
+        second = self._frame(
+            frame_id=2, ts=100.001, src_ip="10.0.0.1", src_port=51000,
+            dst_ip="10.0.0.2", dst_port=8545, direction="request",
+            protocol=AppProtocol.JSON_RPC, rpc_id=2,
+        )
+        response = self._frame(
+            frame_id=3, ts=100.010, src_ip="10.0.0.2", src_port=8545,
+            dst_ip="10.0.0.1", dst_port=51000, direction="response",
+            protocol=AppProtocol.JSON_RPC, rpc_id=2,
+        )
+        store.add(first)
+        store.add(second)
+        store.add(response)
+
+        assert response.related_frame_id == second.id
+        assert second.related_frame_id == response.id
+        assert first.transaction_state == "pending"
+
+    def test_response_without_matching_request_is_unmatched(self):
+        store = FrameStore()
+        response = self._frame(
+            frame_id=1, ts=100.0, src_ip="10.0.0.2", src_port=80,
+            dst_ip="10.0.0.1", dst_port=51000, direction="response",
+        )
+        store.add(response)
+        assert response.transaction_state == "unmatched"
+        assert response.related_frame_id is None
+        assert response.latency_ms is None
+
+
+    def test_expired_request_is_not_paired_with_late_response(self):
+        store = FrameStore()
+        request = self._frame(
+            frame_id=1, ts=100.0, src_ip="10.0.0.1", src_port=51000,
+            dst_ip="10.0.0.2", dst_port=80, direction="request",
+        )
+        response = self._frame(
+            frame_id=2, ts=221.0, src_ip="10.0.0.2", src_port=80,
+            dst_ip="10.0.0.1", dst_port=51000, direction="response",
+        )
+        store.add(request)
+        store.add(response)
+        assert request.transaction_state == "unmatched"
+        assert response.transaction_state == "unmatched"
