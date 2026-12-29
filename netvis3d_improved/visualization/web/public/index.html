@@ -533,7 +533,7 @@ function buildCurlCommand(frame){
   }
   if(body!==null)parts.push('--data-raw '+shellQuote(body));
   parts.push('# Authorization, cookies, API keys and non-JSON bodies are omitted for safety.');
-  return parts.join(' \\\\n  ')
+  return parts.join(' ')+'\n# Authorization, cookies, API keys and non-JSON bodies are omitted for safety.'
 }
 
 async function copyCurlCommand(frame){
@@ -582,6 +582,7 @@ document.getElementById('btn-pause').onclick=()=>{
 document.getElementById('btn-clear').onclick=()=>{
   frameCache={};allRows=[];pausedFrames=[];stats={total:0,http:0,rpc:0,rest:0,tcp:0};
   graphNodes.clear();graphLinks=[];if(graph3d)graph3d.graphData({nodes:[],links:[]});
+  document.getElementById('btn-pause').textContent=viewPaused?'▶ Resume View':'Ⅱ Pause View';
   document.getElementById('tbody').innerHTML='';document.getElementById('frame-table').style.display='none';
   document.getElementById('empty').style.display='';updateHeaderStats();updateProtoBars();updateStatusBar();toast('Frames cleared')
 };
