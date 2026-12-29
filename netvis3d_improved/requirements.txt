@@ -29,3 +29,5 @@ httpx>=0.27.2
 
 # ── Static file serving ───────────────────────────────────────────────────────
 aiofiles>=23.2.1
+# Multipart upload support for authenticated PCAP/PCAPNG import
+python-multipart>=0.0.20
