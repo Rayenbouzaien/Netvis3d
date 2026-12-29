@@ -146,7 +146,7 @@ def _decode_chunked_body(body: bytes) -> Optional[bytes]:
     pos = 0
     chunks: list[bytes] = []
     while True:
-        line_end = body.find(b"\\r\\n", pos)
+        line_end = body.find(b"\r\n", pos)
         if line_end < 0:
             return None
         size_token = body[pos:line_end].split(b";", 1)[0].strip()
@@ -157,15 +157,15 @@ def _decode_chunked_body(body: bytes) -> Optional[bytes]:
         pos = line_end + 2
 
         if size == 0:
-            if body[pos:pos + 2] == b"\\r\\n":
+            if body[pos:pos + 2] == b"\r\n":
                 return b"".join(chunks)
-            trailer_end = body.find(b"\\r\\n\\r\\n", pos)
+            trailer_end = body.find(b"\r\n\r\n", pos)
             if trailer_end < 0:
                 return None
             return b"".join(chunks)
 
         chunk_end = pos + size
-        if len(body) < chunk_end + 2 or body[chunk_end:chunk_end + 2] != b"\\r\\n":
+        if len(body) < chunk_end + 2 or body[chunk_end:chunk_end + 2] != b"\r\n":
             return None
         chunks.append(body[pos:chunk_end])
         pos = chunk_end + 2
@@ -218,7 +218,7 @@ def parse_response(payload: bytes) -> Optional[HTTPResponse]:
             pass
 
     if "chunked" in headers.get("transfer-encoding", "").lower():
-        separator = b"\\r\\n\\r\\n" if b"\\r\\n\\r\\n" in payload else b"\\n\\n"
+        separator = b"\r\n\r\n" if b"\r\n\r\n" in payload else b"\n\n"
         _, _, raw_body = payload.partition(separator)
         decoded_body = _decode_chunked_body(raw_body)
         if decoded_body is None:
