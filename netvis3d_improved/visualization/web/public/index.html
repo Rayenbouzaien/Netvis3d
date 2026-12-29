@@ -273,7 +273,7 @@ function initializeNetworkGraph(){
     return
   }
   try{
-  graph3d=window.ForceGraph3D()(mount)
+  graph3d=new window.ForceGraph3D(mount)
     .backgroundColor('#10142a')
     .nodeLabel(n=>`${n.id} · ${n.role}`)
     .nodeRelSize(3.5)
