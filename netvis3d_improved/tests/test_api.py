@@ -214,6 +214,22 @@ class TestCaptureControl:
         assert r.status_code == 200
         assert r.json()["status"] in ("started", "already running")
 
+
+
+    def test_start_capture_reports_startup_failure(self, client, monkeypatch):
+        from bridge import api_server
+
+        class FailingSniffer:
+            running = False
+
+            def start(self, **_kwargs):
+                raise OSError("capture device unavailable")
+
+        monkeypatch.setattr(api_server, "sniffer", FailingSniffer())
+        response = client.post("/api/capture/start")
+        assert response.status_code == 503
+        assert "Packet capture could not be started" in response.json()["detail"]
+
     def test_start_already_running(self, client, monkeypatch, fresh_store):
         from bridge import api_server
         mock = _MockSniffer()
