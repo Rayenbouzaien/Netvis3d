@@ -401,3 +401,45 @@ class TestFrameInjection:
         )
         assert response.status_code == 413
         assert response.json()["detail"] == "Request body too large."
+
+
+
+# ── Offline PCAP import ────────────────────────────────────────────────────────
+
+class TestPcapImport:
+    def test_rejects_unsupported_extension(self, client):
+        response = client.post(
+            "/api/capture/import",
+            files={"file": ("capture.txt", b"not a capture", "text/plain")},
+        )
+        assert response.status_code == 415
+
+    def test_rejects_empty_capture(self, client):
+        response = client.post(
+            "/api/capture/import",
+            files={"file": ("capture.pcap", b"", "application/octet-stream")},
+        )
+        assert response.status_code == 400
+
+    def test_imports_capture_and_returns_counts(self, client, monkeypatch):
+        from bridge import api_server
+
+        def fake_import(path, target_store):
+            return {"status": "ok", "packets_read": 3, "frames_parsed": 2, "truncated": False}
+
+        monkeypatch.setattr(api_server, "_process_pcap_file", fake_import)
+        response = client.post(
+            "/api/capture/import",
+            files={"file": ("capture.pcap", b"pcap-data", "application/octet-stream")},
+        )
+        assert response.status_code == 200
+        assert response.json() == {
+            "status": "ok", "packets_read": 3, "frames_parsed": 2, "truncated": False
+        }
+
+    def test_requires_authentication(self, auth_client):
+        response = auth_client.post(
+            "/api/capture/import",
+            files={"file": ("capture.pcap", b"pcap-data", "application/octet-stream")},
+        )
+        assert response.status_code == 401
