@@ -318,7 +318,7 @@ function initializeNetworkGraph(){
 function hostRole(ip){
   const value=String(ip).toLowerCase();
   return value.startsWith('10.')||value.startsWith('192.168.')||
-    /^172\.(1[6-9]|2[0-9]|3[01])\\./.test(value)||
+    /^172\.(1[6-9]|2[0-9]|3[01])\./.test(value)||
     value==='127.0.0.1'||value.startsWith('169.254.')||
     value.startsWith('fc')||value.startsWith('fd')||value.startsWith('fe80:')
     ?'private':'public'
