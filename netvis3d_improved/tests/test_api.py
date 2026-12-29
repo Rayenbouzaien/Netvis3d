@@ -567,3 +567,10 @@ def test_root_reports_missing_dashboard_assets_without_duplicate_ui(client, tmp_
     assert response.status_code == 503
     assert "Dashboard assets are missing" in response.text
     assert "/docs" in response.text
+
+
+
+def test_root_serves_the_single_dashboard_bundle(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "NetVis3D" in response.text
