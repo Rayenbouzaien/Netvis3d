@@ -182,6 +182,7 @@ def test_chunked_response_is_consumed_before_next_response(id_gen):
 
     frames = r.feed(meta, chunked + following)
     assert [frame.http_response.status_code for frame in frames] == [200, 204]
+    assert frames[0].http_response.body == "Wikipedia"
     key = (meta.src_ip, meta.src_port, meta.dst_ip, meta.dst_port)
     assert bytes(r._streams[key].buf) == b""
 
