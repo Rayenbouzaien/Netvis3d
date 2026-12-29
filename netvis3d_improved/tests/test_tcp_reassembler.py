@@ -164,6 +164,59 @@ def test_jsonrpc_in_post(id_gen):
     assert f.jsonrpc_request.id == "req-1"
 
 
+
+def test_chunked_response_is_consumed_before_next_response(id_gen):
+    """Chunk framing, including the terminal chunk, must be removed as one PDU."""
+    r = TCPReassembler(next_id=id_gen)
+    meta = _make_meta(src_ip="2.2.2.2", src_port=80,
+                      dst_ip="1.1.1.1", dst_port=50000)
+    chunked = (
+        b"HTTP/1.1 200 OK\\r\\n"
+        b"Transfer-Encoding: chunked\\r\\n"
+        b"Content-Type: text/plain\\r\\n\\r\\n"
+        b"4\\r\\nWiki\\r\\n"
+        b"5\\r\\npedia\\r\\n"
+        b"0\\r\\n\\r\\n"
+    )
+    following = b"HTTP/1.1 204 No Content\\r\\nContent-Length: 0\\r\\n\\r\\n"
+
+    frames = r.feed(meta, chunked + following)
+    assert [frame.http_response.status_code for frame in frames] == [200, 204]
+    key = (meta.src_ip, meta.src_port, meta.dst_ip, meta.dst_port)
+    assert bytes(r._streams[key].buf) == b""
+
+
+def test_chunked_response_waits_for_terminal_chunk(id_gen):
+    r = TCPReassembler(next_id=id_gen)
+    meta = _make_meta(src_ip="2.2.2.2", src_port=80,
+                      dst_ip="1.1.1.1", dst_port=50000)
+    prefix = (
+        b"HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n"
+        b"3\\r\\nabc\\r\\n"
+    )
+    assert r.feed(meta, prefix) == []
+    frames = r.feed(meta, b"0\\r\\n\\r\\n")
+    assert len(frames) == 1
+    assert frames[0].http_response.status_code == 200
+
+
+def test_exact_retransmission_is_not_appended_twice(id_gen):
+    r = TCPReassembler(next_id=id_gen)
+    meta = _make_meta()
+    body = b'{"ok":true}'
+    header = (
+        b"POST /submit HTTP/1.1\\r\\n"
+        b"Content-Type: application/json\\r\\n"
+        b"Content-Length: " + str(len(body)).encode() + b"\\r\\n\\r\\n"
+    )
+    assert r.feed(meta, header, seq=1000) == []
+    # Same TCP sequence and payload: this is a retransmission, not new data.
+    assert r.feed(meta, header, seq=1000) == []
+    frames = r.feed(meta, body, seq=1000 + len(header))
+    assert len(frames) == 1
+    assert frames[0].http_request.body_json == {"ok": True}
+
+
 # ── Helper tests ──────────────────────────────────────────────────────────────
 
 def test_extract_content_length():
