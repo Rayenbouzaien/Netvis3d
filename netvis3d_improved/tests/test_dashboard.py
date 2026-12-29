@@ -37,6 +37,7 @@ def test_dashboard_supports_error_filter_pause_and_safe_curl_export():
     assert "MAX_PAUSED_FRAMES=1000" in html
     assert "function buildCurlCommand(frame)" in html
     assert "function redactJson(value)" in html
+    assert "function redactUrlSecrets(value)" in html
     assert "Authorization, cookies, API keys and non-JSON bodies are omitted" in html
 
 
