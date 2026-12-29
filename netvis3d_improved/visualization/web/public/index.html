@@ -375,13 +375,42 @@ function connect(){
   ws=new WebSocket(wsUrl);
   ws.onopen=()=>{setStatus('LIVE',true);document.getElementById('sb-ws').textContent='ws connected';toast('WebSocket connected','ok')};
   ws.onclose=(e)=>{
-    if(e.code===4001){setStatus('AUTH REQUIRED',false);toast('Browser session required. Reload to authenticate.','err');return}
+    if(e.code===4001){
+      setStatus('SESSION EXPIRED',false);
+      renewBrowserSession().then(ok=>{
+        if(ok){toast('Browser session renewed','ok');connect()}
+        else{setStatus('AUTH REQUIRED',false);toast('Authentication required to reconnect','err')}
+      });
+      return
+    }
+    if(e.code===4000){setTimeout(connect,100);return}
     setStatus('DISCONNECTED',false);document.getElementById('sb-ws').textContent='ws disconnected — retrying…';
     setTimeout(connect,3000)
   };
   ws.onerror=()=>setStatus('ERROR',false);
   ws.onmessage=(e)=>{const{event,data}=JSON.parse(e.data);if(event==='frame'||event==='history')handleIncomingFrame(data)}
 }
+async function renewBrowserSession(){
+  let response=await fetch('/api/session/renew',{method:'POST'});
+  if(response.status===401){
+    const supplied=window.prompt('Browser session expired. Enter the API token to continue:');
+    if(!supplied)return false;
+    response=await fetch('/api/session',{method:'POST',headers:{'X-API-Key':supplied}})
+  }
+  if(!response.ok)return false;
+  if(ws&&ws.readyState===WebSocket.OPEN)ws.close(4000,'Session renewed');
+  return true
+}
+
+function scheduleSessionRenewal(authEnabled){
+  if(sessionRenewTimer)clearInterval(sessionRenewTimer);
+  if(authEnabled)sessionRenewTimer=setInterval(()=>{
+    renewBrowserSession().then(ok=>{
+      if(!ok)toast('Session renewal failed; reconnect may require authentication','err')
+    })
+  },7*60*1000)
+}
+
 function handleIncomingFrame(frame){
   if(!viewPaused){addFrame(frame);return}
   pausedFrames.push(frame);
@@ -411,6 +440,7 @@ async function initializeDashboard(){
   document.getElementById('capture-interface').disabled=false;
   document.getElementById('btn-demo').disabled=false;
   updateCaptureState(!!s.capture_running,s.capture_running?'Live capture running':'Live capture stopped');
+  scheduleSessionRenewal(!!s.auth_enabled);
   if(s.interfaces?.[0])document.getElementById('iface-label').textContent=s.interfaces[0];
   const a=document.getElementById('sb-auth');
   a.textContent=s.auth_enabled?'🔒 session auth':'auth off';
@@ -467,6 +497,7 @@ async function loadDemoTraffic(){
 }
 
 function addFrame(f){
+  if(frameCache[f.id])return;
   frameCache[f.id]=f;allRows.unshift(f.id);rateCount++;stats.total++;
   if(allRows.length>MAX_ROWS){
     const old=allRows.pop();delete frameCache[old];
